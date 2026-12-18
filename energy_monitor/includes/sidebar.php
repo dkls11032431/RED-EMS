@@ -28,14 +28,18 @@ function ems_here(string $file, array $query = []): string
 $crumbMap = [
     'dashboard.php' => ['Operations', 'Dashboard'],
     'electrical.php' => ['Energy', 'Electrical'],
-    'equipment.php' => ['Equipment', 'Monitoring'],
+    'equipment.php' => ['Assets', 'Equipment'],
+    'sla.php' => ['Monitoring', 'SLA'],
+    'transmitters.php' => ['Monitoring', 'Transmitters'],
+    'transmitter.php' => ['Monitoring', 'Transmitter'],
     'devices.php' => ['IoT', 'Devices'],
+    'snmp_devices.php' => ['IoT', 'SNMP devices'],
+    'snmp_logs.php' => ['IoT', 'SNMP logs'],
     'site_map.php' => ['Operations', 'Supply map'],
     'consumption_report.php' => ['Analytics', 'Consumption'],
     'dg_operations.php' => ['Billing', 'DG operations'],
     'dg_analytics.php' => ['Analytics', 'DG analytics'],
-    'dg_report.php' => ['Analytics', 'DG worksheets'],
-    'eb_bill_report.php' => ['Analytics', 'EB worksheets'],
+    'eb_bill_report.php' => ['Reports', 'Energy worksheets'],
     'bill_analysis.php' => ['Analytics', 'Bill comparison'],
     'master_report.php' => ['Analytics', 'Management summary'],
     'reports.php' => ['Analytics', 'Register search'],
@@ -68,27 +72,39 @@ $userLabel = htmlspecialchars((string) ($_SESSION['user'] ?? ''));
         </div>
     </div>
 
-    <div class="nav-label">Operations</div>
-    <a class="<?= ems_here('dashboard.php') ?>" href="dashboard.php">Dashboard</a>
-    <a class="<?= ems_here('site_map.php') ?>" href="site_map.php">Supply map</a>
-    <a class="<?= ems_here('electrical.php') ?>" href="electrical.php">Electrical energy</a>
-    <a class="<?= ems_here('equipment.php') ?>" href="equipment.php">Equipment</a>
-    <a class="<?= ems_here('devices.php') ?>" href="devices.php">IoT devices</a>
-
-    <div class="nav-label">Analytics</div>
-    <a class="<?= ($emsScript === 'consumption_report.php' && !in_array(strtoupper((string) ($emsQuery['fuel'] ?? 'BOTH')), ['EB', 'DG'], true)) ? 'active' : '' ?>" href="consumption_report.php">Overview</a>
-    <a class="sub<?= ems_here('consumption_report.php', ['fuel' => 'EB']) ?>" href="consumption_report.php?fuel=EB&period=daily">EB report</a>
-    <a class="sub<?= ems_here('consumption_report.php', ['fuel' => 'DG']) ?>" href="consumption_report.php?fuel=DG&period=daily">DG registers</a>
-    <a class="<?= ems_here('dg_analytics.php') ?>" href="dg_analytics.php">DG location analytics</a>
-    <a class="<?= ems_here('bill_analysis.php') ?>" href="bill_analysis.php">Bill comparison</a>
+    <div class="nav-label">Management</div>
     <?php if ($navAll) { ?>
     <a class="<?= ems_here('master_report.php') ?>" href="master_report.php">Management summary</a>
     <?php } ?>
+
+    <div class="nav-label">Monitoring</div>
+    <a class="<?= ems_here('dashboard.php') ?>" href="dashboard.php">Energy dashboard</a>
+    <a class="<?= ems_here('sla.php') ?>" href="sla.php">SLA monitoring</a>
+    <a class="<?= ems_here('equipment.php') ?>" href="equipment.php">Equipment</a>
+    <a class="<?= ems_here('transmitters.php') ?>" href="transmitters.php">Transmitter monitoring</a>
+    <a class="<?= ems_here('electrical.php') ?>" href="electrical.php">Electrical energy</a>
+    <a class="<?= ems_here('site_map.php') ?>" href="site_map.php">Supply map</a>
+
+    <div class="nav-label">IoT and SNMP</div>
+    <a class="<?= ems_here('devices.php') ?>" href="devices.php">IoT devices</a>
+    <?php if ($navAll) { ?>
+    <a class="<?= ems_here('snmp_devices.php') ?>" href="snmp_devices.php">SNMP devices</a>
+    <a class="<?= ems_here('snmp_logs.php') ?>" href="snmp_logs.php">Polling logs</a>
+    <?php } ?>
+
+    <div class="nav-label">Reports</div>
+    <a class="<?= ($emsScript === 'consumption_report.php' && !in_array(strtoupper((string) ($emsQuery['fuel'] ?? 'BOTH')), ['EB', 'DG'], true)) ? 'active' : '' ?>" href="consumption_report.php">Overview</a>
+    <a class="sub<?= ems_here('consumption_report.php', ['fuel' => 'EB']) ?>" href="consumption_report.php?fuel=EB&period=daily">EB registers</a>
+    <a class="sub<?= ems_here('consumption_report.php', ['fuel' => 'DG']) ?>" href="consumption_report.php?fuel=DG&period=daily">DG registers</a>
+    <a class="<?= ems_here('eb_bill_report.php') ?>" href="eb_bill_report.php">Energy worksheets</a>
+    <a class="<?= ems_here('dg_operations.php') ?>" href="dg_operations.php">DG operations log</a>
+    <a class="<?= ems_here('dg_analytics.php') ?>" href="dg_analytics.php">DG location analytics</a>
+    <a class="<?= ems_here('bill_analysis.php') ?>" href="bill_analysis.php">Bill comparison</a>
     <a class="sub<?= ems_here('daily_report.php') ?>" href="daily_report.php">Daily report</a>
     <a class="sub<?= ems_here('monthly_report.php') ?>" href="monthly_report.php">Monthly report</a>
     <a class="sub<?= ems_here('reports.php') ?>" href="reports.php">Register search</a>
 
-    <div class="nav-label">Alerts</div>
+    <div class="nav-label">Alarms</div>
     <a class="<?= ems_here('alarms.php') ?>" href="alarms.php">Active alarms</a>
     <a class="<?= ems_here('alarm_history.php') ?>" href="alarm_history.php">Alarm history</a>
     <?php if ($navAll) { ?>
@@ -115,7 +131,6 @@ $userLabel = htmlspecialchars((string) ($_SESSION['user'] ?? ''));
         <a class="sub" href="bill_entry.php?type=NON_BECIL&company=SAFL">SAFL (North)</a>
         <?php } ?>
     </div>
-    <a class="<?= ems_here('dg_operations.php') ?>" href="dg_operations.php">DG operations</a>
 
     <div class="nav-label">Administration</div>
     <?php if ($navAdmin) { ?>
