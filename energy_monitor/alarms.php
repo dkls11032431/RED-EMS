@@ -89,6 +89,37 @@ include 'includes/sidebar.php';
 <?php } ?>
 </tbody>
 </table>
+<h2 class="mt-4">Transmitter and SNMP alarms</h2>
+<?php
+require_once 'includes/enterprise.php';
+ems_enterprise_ensure($conn);
+$snmpSql = 'SELECT a.*, d.device_name, d.branch_name AS device_branch, d.category FROM snmp_alarms a INNER JOIN snmp_devices d ON d.id = a.device_id WHERE a.status <> "resolved"';
+$snmpParams = [];
+if (!sees_all_sites()) {
+    [$snmpClause, $snmpParams] = scope_branch_clause('d.branch_name');
+    $snmpSql .= $snmpClause;
+}
+$snmpSql .= ' ORDER BY a.id DESC LIMIT 100';
+$snmpStmt = $conn->prepare($snmpSql);
+$snmpStmt->execute($snmpParams);
+$snmpAlarmRows = $snmpStmt->fetchAll(PDO::FETCH_ASSOC);
+?>
+<table class="table table-bordered bg-white">
+<thead><tr><th>Raised</th><th>Device</th><th>Location</th><th>Severity</th><th>Message</th><th>Status</th></tr></thead>
+<tbody>
+<?php if ($snmpAlarmRows === []) { ?><tr><td colspan="6">No open SNMP alarms.</td></tr><?php } ?>
+<?php foreach ($snmpAlarmRows as $snmpAlarm) { ?>
+<tr>
+    <td><?= htmlspecialchars((string) $snmpAlarm['raised_at']) ?></td>
+    <td><?php if ($snmpAlarm['category'] === 'TRANSMITTER') { ?><a href="transmitter.php?id=<?= (int) $snmpAlarm['device_id'] ?>"><?= htmlspecialchars($snmpAlarm['device_name']) ?></a><?php } else { echo htmlspecialchars($snmpAlarm['device_name']); } ?></td>
+    <td><?= htmlspecialchars((string) $snmpAlarm['device_branch']) ?></td>
+    <td><?= htmlspecialchars($snmpAlarm['severity']) ?></td>
+    <td><?= htmlspecialchars($snmpAlarm['message']) ?></td>
+    <td><?= htmlspecialchars($snmpAlarm['status']) ?></td>
+</tr>
+<?php } ?>
+</tbody>
+</table>
 <p><a href="alarm_history.php">Alarm history</a> · <a href="alarm_limits.php">Limits</a> · <a href="site_map.php">Supply map</a></p>
 </div>
 <script>

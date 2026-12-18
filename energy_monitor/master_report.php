@@ -11,7 +11,9 @@ if(!isset($_SESSION['user']))
 require 'config/db.php';
 require 'includes/auth_helpers.php';
 require 'includes/plant_standards.php';
+require 'includes/enterprise.php';
 ems_ensure_plant($conn);
+ems_enterprise_ensure($conn);
 if (!sees_all_sites()) {
     header('Location: consumption_report.php');
     exit;
@@ -28,8 +30,12 @@ $totalBill = $conn->query("
 $totalBill = ['total_cost' => 0, 'total_units' => 0];
 }
 
-$from = $_GET['from'] ?? date('Y-m-01', strtotime('-5 months'));
-$to = $_GET['to'] ?? date('Y-m-d');
+$period = (string) ($_GET['period'] ?? 'monthly');
+[$from, $to] = ems_period_bounds($period, (string) ($_GET['from'] ?? ''), (string) ($_GET['to'] ?? ''));
+if (!empty($_GET['from']) && $period !== 'custom' && !isset($_GET['period'])) {
+    $from = $_GET['from'];
+    $to = $_GET['to'] ?? date('Y-m-d');
+}
 $companyData = $conn->prepare("
     SELECT company, SUM(bill_amount) total_cost
     FROM eb_worksheets
@@ -104,13 +110,44 @@ include 'includes/sidebar.php';
 
 <h1 class="page-title">Management summary</h1>
 <p class="page-lead">Saved EB and DG worksheets by company and bill type, plus CTI and Office diesel runs. South states are KAL. Other states are SAFL. BECIL and NON BECIL stay separate.</p>
+<?php
+$sla = ems_sla_report($conn, $from, $to);
+$equipmentCounts = $conn->query("SELECT status, COUNT(*) c FROM equipment_assets GROUP BY status")->fetchAll(PDO::FETCH_KEY_PAIR);
+$transmitterCounts = $conn->query("SELECT SUM(category='TRANSMITTER') total, SUM(category='TRANSMITTER' AND last_poll_ok=1) online FROM snmp_devices")->fetch(PDO::FETCH_ASSOC);
+$snmpAlarms = (int) $conn->query("SELECT COUNT(*) FROM snmp_alarms WHERE status='active'")->fetchColumn();
+$activeAlarms = 0;
+try {
+    $activeAlarms = (int) $conn->query("SELECT COUNT(*) FROM alarms WHERE status='ACTIVE'")->fetchColumn();
+} catch (Throwable $e) {
+    $activeAlarms = 0;
+}
+$periodBill = $conn->prepare('SELECT COALESCE(SUM(bill_amount),0) FROM eb_worksheets WHERE bill_month BETWEEN ? AND ?');
+$periodBill->execute([substr($from, 0, 7), substr($to, 0, 7)]);
+$periodCost = (float) $periodBill->fetchColumn();
+$maintenanceDue = (int) $conn->query("SELECT COUNT(*) FROM equipment_assets WHERE next_maintenance IS NOT NULL AND next_maintenance < CURDATE()")->fetchColumn();
+?>
 <form method="get" class="panel mb-3">
     <div class="row g-2 align-items-end">
+        <div class="col-md-3"><label class="form-label">Period</label>
+            <select class="form-select" name="period"><?php foreach (['daily' => 'Daily', 'weekly' => 'Weekly', 'monthly' => 'Monthly', 'quarterly' => 'Quarterly', 'yearly' => 'Yearly', 'custom' => 'Custom'] as $key => $label) { ?><option value="<?= $key ?>" <?= $period === $key ? 'selected' : '' ?>><?= $label ?></option><?php } ?></select>
+        </div>
         <div class="col-md-3"><label class="form-label">From</label><input type="date" name="from" value="<?= htmlspecialchars($from) ?>" class="form-control"></div>
         <div class="col-md-3"><label class="form-label">To</label><input type="date" name="to" value="<?= htmlspecialchars($to) ?>" class="form-control"></div>
-        <div class="col-md-2"><button class="btn btn-primary">Apply</button></div>
+        <div class="col-md-3"><button class="btn btn-primary">Apply</button></div>
+    </div>
+    <div class="mt-2">
+        <a class="btn btn-outline-secondary btn-sm" href="management_export.php?<?= htmlspecialchars(http_build_query(['period' => $period, 'from' => $from, 'to' => $to, 'format' => 'csv'])) ?>">CSV</a>
+        <a class="btn btn-outline-secondary btn-sm" href="management_export.php?<?= htmlspecialchars(http_build_query(['period' => $period, 'from' => $from, 'to' => $to, 'format' => 'pdf'])) ?>">PDF</a>
     </div>
 </form>
+<div class="kpi-grid">
+    <div class="panel"><h2>Equipment up</h2><div class="kpi-value"><?= (int) ($equipmentCounts['operational'] ?? 0) ?></div><div class="kpi-note"><?= (int) ($equipmentCounts['down'] ?? 0) ?> down · <?= (int) ($equipmentCounts['maintenance'] ?? 0) ?> in maintenance</div></div>
+    <div class="panel"><h2>SLA compliance</h2><div class="kpi-value"><?= $sla['compliance'] === null ? '—' : number_format($sla['compliance'], 0) . '%' ?></div><div class="kpi-note"><?= (int) $sla['breaches'] ?> breaches · <?= (int) $sla['open'] ?> open</div></div>
+    <div class="panel"><h2>Active energy alarms</h2><div class="kpi-value"><?= $activeAlarms ?></div></div>
+    <div class="panel"><h2>Transmitters online</h2><div class="kpi-value"><?= (int) ($transmitterCounts['online'] ?? 0) ?></div><div class="kpi-note"><?= (int) ($transmitterCounts['total'] ?? 0) ?> registered · <?= $snmpAlarms ?> SNMP alarms</div></div>
+    <div class="panel"><h2>Period expenditure</h2><div class="kpi-value"><?= number_format($periodCost, 0) ?></div><div class="kpi-note"><?= htmlspecialchars($from) ?> to <?= htmlspecialchars($to) ?></div></div>
+    <div class="panel"><h2>Overdue maintenance</h2><div class="kpi-value"><?= $maintenanceDue ?></div></div>
+</div>
 
 <div class="kpi-grid">
     <div class="panel">

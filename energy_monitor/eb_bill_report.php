@@ -17,13 +17,13 @@ $company = strtoupper($_GET['company'] ?? '');
 $type = strtoupper($_GET['type'] ?? '');
 $branch = $_GET['branch'] ?? '';
 
-$sql = "SELECT * FROM eb_worksheets WHERE bill_type IN ('BECIL', 'NON_BECIL')";
+$sql = "SELECT * FROM eb_worksheets WHERE bill_type IN ('BECIL', 'NON_BECIL', 'DG')";
 $params = [];
 if (in_array($company, ['KAL', 'SAFL'], true)) {
     $sql .= ' AND company = ?';
     $params[] = $company;
 }
-if (in_array($type, ['BECIL', 'NON_BECIL'], true)) {
+if (in_array($type, ['BECIL', 'NON_BECIL', 'DG'], true)) {
     $sql .= ' AND bill_type = ?';
     $params[] = $type;
 }
@@ -52,7 +52,8 @@ include 'includes/sidebar.php';
 
 <div class="content">
 
-<h2>EB bill report</h2>
+<h2>Energy worksheets</h2>
+<p class="text-muted">EB and DG worksheets share this report. DG operations runtime stays in the operations log. Saved worksheets are not removed.</p>
 
 <form method="get" class="row g-2 mb-3">
     <div class="col-md-3">
@@ -61,6 +62,7 @@ include 'includes/sidebar.php';
             <option value="">All</option>
             <option value="BECIL" <?= $type === 'BECIL' ? 'selected' : '' ?>>BECIL</option>
             <option value="NON_BECIL" <?= $type === 'NON_BECIL' ? 'selected' : '' ?>>Non-BECIL</option>
+            <option value="DG" <?= $type === 'DG' ? 'selected' : '' ?>>DG worksheet</option>
         </select>
     </div>
     <div class="col-md-3">

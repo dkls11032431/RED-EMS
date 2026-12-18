@@ -66,6 +66,14 @@ if (preg_match('/^\d{4}-\d{2}$/', $toMonth)) {
     $where .= ' AND w.bill_month <= ?';
     $params[] = $toMonth;
 }
+if (isset($_GET['min']) && $_GET['min'] !== '' && is_numeric($_GET['min'])) {
+    $where .= ' AND w.bill_amount >= ?';
+    $params[] = (float) $_GET['min'];
+}
+if (isset($_GET['max']) && $_GET['max'] !== '' && is_numeric($_GET['max'])) {
+    $where .= ' AND w.bill_amount <= ?';
+    $params[] = (float) $_GET['max'];
+}
 
 $locationSql = "
     SELECT w.company, w.state_name, w.branch_name, w.bill_month, w.bill_date, w.bill_type,
@@ -83,6 +91,34 @@ $locationSql = "
 $locationStmt = $conn->prepare($locationSql);
 $locationStmt->execute($params);
 $locations = $locationStmt->fetchAll(PDO::FETCH_ASSOC);
+$previousBill = $conn->prepare('SELECT bill_amount FROM eb_worksheets WHERE branch_name = ? AND bill_type = ? AND bill_month < ? ORDER BY bill_month DESC LIMIT 1');
+foreach ($locations as &$locationRow) {
+    $previousBill->execute([$locationRow['branch_name'], $locationRow['bill_type'], $locationRow['bill_month']]);
+    $previousAmount = $previousBill->fetchColumn();
+    $locationRow['previous_amount'] = $previousAmount === false ? null : (float) $previousAmount;
+    $locationRow['difference'] = $previousAmount === false ? null : (float) $locationRow['bill_amount'] - (float) $previousAmount;
+    $locationRow['difference_pct'] = ($previousAmount !== false && (float) $previousAmount != 0.0)
+        ? $locationRow['difference'] / (float) $previousAmount * 100
+        : null;
+}
+unset($locationRow);
+if (($_GET['format'] ?? '') === 'csv') {
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="bill-comparison.csv"');
+    $out = fopen('php://output', 'w');
+    fputcsv($out, ['RED SURYAN EMS', 'Bill comparison', date('Y-m-d H:i:s')]);
+    fputcsv($out, ['Month', 'Company', 'Branch', 'Type', 'Previous', 'Current', 'Difference', 'Difference %', 'Utility invoices']);
+    foreach ($locations as $row) {
+        fputcsv($out, [
+            $row['bill_month'], $row['company'], $row['branch_name'], $row['bill_type'],
+            $row['previous_amount'], $row['bill_amount'], $row['difference'],
+            $row['difference_pct'] === null ? '' : round($row['difference_pct'], 2),
+            $row['management_invoice'],
+        ]);
+    }
+    fclose($out);
+    exit;
+}
 
 $broadcasterSql = "
     SELECT l.broadcaster, l.transmitter,
@@ -238,8 +274,17 @@ include 'includes/sidebar.php';
         <label class="form-label">To month</label>
         <input type="month" name="to_month" value="<?= htmlspecialchars($toMonth) ?>" class="form-control">
     </div>
+    <div class="col-md-2">
+        <label class="form-label">Minimum amount</label>
+        <input class="form-control" name="min" value="<?= htmlspecialchars((string) ($_GET['min'] ?? '')) ?>">
+    </div>
+    <div class="col-md-2">
+        <label class="form-label">Maximum amount</label>
+        <input class="form-control" name="max" value="<?= htmlspecialchars((string) ($_GET['max'] ?? '')) ?>">
+    </div>
     <div class="col-12">
         <button class="btn btn-primary">Apply</button>
+        <a class="btn btn-outline-secondary" href="bill_analysis.php?<?= htmlspecialchars(http_build_query(array_merge($_GET, ['format' => 'csv']))) ?>">CSV</a>
     </div>
 </form>
 
@@ -312,7 +357,7 @@ $previousAmount = null;
         <thead>
             <tr>
                 <th>Month</th><th>Bill date</th><th>Company</th><th>State</th><th>Branch</th><th>Type</th>
-                <th>Own units</th><th>Common units</th><th>Bill</th><th>Management invoices</th>
+                <th>Own units</th><th>Common units</th><th>Previous</th><th>Bill</th><th>Difference</th><th>%</th><th>Management invoices</th>
             </tr>
         </thead>
         <tbody>
@@ -326,7 +371,10 @@ $previousAmount = null;
             <td><?= htmlspecialchars($row['bill_type']) ?></td>
             <td class="text-end"><?= number_format((float) $row['own_units'], 2) ?></td>
             <td class="text-end"><?= number_format((float) $row['common_units'], 2) ?></td>
+            <td class="text-end"><?= $row['previous_amount'] === null ? '—' : bill_inr($row['previous_amount']) ?></td>
             <td class="text-end"><?= bill_inr($row['bill_amount']) ?></td>
+            <td class="text-end"><?= $row['difference'] === null ? '—' : bill_inr($row['difference']) ?></td>
+            <td class="text-end"><?= $row['difference_pct'] === null ? '—' : number_format($row['difference_pct'], 1) . '%' ?></td>
             <td class="text-end"><?= bill_inr($row['management_invoice']) ?></td>
         </tr>
         <?php } ?>
