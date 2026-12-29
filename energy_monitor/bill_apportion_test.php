@@ -44,4 +44,19 @@ assert($sites['UP & RAJASTHAN|VARANASI'] === 'SAFL');
 assert(bill_legal_name('ENIL - MIRCHI') === 'M/s. Entertainment Network (Radio Mirchi)');
 assert(bill_legal_name('RED FM') === 'M/s. South Asia (Red FM)');
 
+// Kanpur, September 2026: August amounts redistributed between six broadcasters.
+$kanpur = array_map(function ($amount) { return ['proportionate' => $amount]; }, [100138, 136813, 99771, 67583, 80878, 91248]);
+$before = [120546, 155599, 1141, 82932, 103365, 98402];
+$after = [100326, 129499, 95216, 69021, 86027, 81896];
+$adjusted = bill_adjust($kanpur, $before, $after, 0);
+assert(array_column($adjusted, 'difference') == [-20220, -26100, 94075, -13911, -17338, -16506]);
+assert(array_column($adjusted, 'debit') == [79918, 110713, 193846, 53672, 63540, 74742]);
+assert(array_sum(array_column($adjusted, 'debit')) == 576431);
+
+$withDeposit = bill_adjust($kanpur, null, null, 1000);
+assert($withDeposit[0]['deposit'] == 166.67 && $withDeposit[5]['deposit'] == 166.66);
+assert(abs(array_sum(array_column($withDeposit, 'deposit')) - 1000) < 0.001);
+assert(abs(array_sum(array_column($withDeposit, 'debit')) - 577431) < 0.001);
+assert($withDeposit[0]['difference'] == 0);
+
 echo "bill_apportion_test: ok\n";

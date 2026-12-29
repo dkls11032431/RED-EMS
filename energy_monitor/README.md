@@ -62,7 +62,21 @@ EB Bills and DG Bills open a BECIL-style worksheet for one branch and one month.
 
 The opening reading of each meter, including the common-area meter, is the previous month’s new reading and cannot be typed over. The first month at a branch is entered by hand. Units are new minus old. Common-area units are split across the broadcasters at that branch so the shares add back to the common meter. Proportionate amounts add back to the bill. GST is 18% of the management charge, and the invoice column is that management charge plus GST.
 
-Bill comparison, under Reports, sets one branch against another, one broadcaster against another, the broadcasters inside a single branch, and transmitter against transmitter. It also shows the latest bill against that branch’s own average.
+### Corrections and security deposit
+
+Turn on **Correct a previous month** on a worksheet and pick the month. The original amounts are filled from that month’s saved worksheet, or typed in when it was never saved. Difference is the corrected amount minus the original amount. The corrected total has to match the original total unless **Allow the correction to change the total** is ticked.
+
+**Additional security deposit** is optional and is entered separately from the Bill Amount. It is split equally across all broadcasters on the worksheet.
+
+Debit note = proportionate amount + difference + deposit share. The management invoice is unchanged.
+
+### Bill comparison and management summary
+
+Both dashboards use `includes/bill_analytics.php`. Filters apply instantly, and clicking a chart filters the page. A period can be compared with the previous period or the same period last year. Percentage changes use only transmitters billed in both periods, so a missing bill does not look like a saving.
+
+Management summary (admin and supervisor) has reports under the charts, including diesel runs from `dg_daily_log`. Each exports to CSV, Excel, or PDF through the browser’s print dialog. The Operations section below keeps its own daily to yearly window for SLA, equipment, alarms and diesel runs.
+
+The new database columns are added automatically when a billing page opens.
 
 ## RED SURYAN EMS
 

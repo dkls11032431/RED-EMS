@@ -94,12 +94,14 @@ include 'includes/sidebar.php';
             <th>Broadcasters</th>
             <th>Common units</th>
             <th>Bill amount</th>
+            <th>Security deposit</th>
+            <th>Correction for</th>
             <th></th>
         </tr>
     </thead>
     <tbody>
     <?php if ($rows === []) { ?>
-    <tr><td colspan="9">No EB worksheets saved yet.</td></tr>
+    <tr><td colspan="11">No EB worksheets saved yet.</td></tr>
     <?php } ?>
     <?php foreach ($rows as $row) {
         $open = 'bill_entry.php?' . http_build_query([
@@ -119,6 +121,8 @@ include 'includes/sidebar.php';
         <td><?= (int) $row['broadcaster_count'] ?></td>
         <td class="text-end"><?= number_format((float) $row['common_units'], 2) ?></td>
         <td class="text-end"><?= bill_inr($row['bill_amount']) ?></td>
+        <td class="text-end"><?= (float) ($row['security_deposit'] ?? 0) > 0 ? bill_inr($row['security_deposit']) : '–' ?></td>
+        <td><?= htmlspecialchars((string) ($row['correction_month'] ?? '') ?: '–') ?></td>
         <td><a href="<?= htmlspecialchars($open) ?>">Open</a></td>
     </tr>
     <?php } ?>
