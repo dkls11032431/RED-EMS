@@ -88,7 +88,7 @@ html.theme-dark .bi { --brand:#3b82f6; --brand-ink:#93c5fd; --soft:#223044; --ti
 .bi-btn:hover { border-color:var(--brand); color:var(--brand-ink); }
 .bi-btn.primary { background:var(--brand); border-color:var(--brand); color:#fff; }
 .bi-hero .bi-btn { background:rgba(255,255,255,.12); border-color:rgba(255,255,255,.28); color:#fff; }
-.bi-hero .bi-btn.solid { background:var(--card); color:#0f2744; }
+.bi-hero .bi-btn.solid { background:#fff; color:#0f2744; }
 .bi-card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px; box-shadow:0 2px 10px rgba(15,29,58,.04); min-width:0; }
 .bi-card h2 { font-size:.98rem; font-weight:700; margin:0; color:var(--ink); }
 .bi-card .hint { color:var(--muted); font-size:.78rem; margin:2px 0 0; }
@@ -427,9 +427,9 @@ function renderFilters(dims, extra) {
     const el = $('biFilters');
     el.innerHTML = `<div class="bi-frow">
       <div><div class="bi-label mb-1">Period</div><div class="bi-seg">${Object.entries(PRESETS).map(([k, p]) => `<button type="button" data-preset="${k}" class="${st.preset === k ? 'on' : ''}">${p[0]}</button>`).join('')}</div></div>
-      <div class="bi-field" style="flex:0 1 150px"><label for="biFrom">From</label><input type="month" id="biFrom" value="${st.from}"></div>
-      <div class="bi-field" style="flex:0 1 150px"><label for="biTo">To</label><input type="month" id="biTo" value="${st.to}"></div>
-      <div class="bi-field" style="flex:0 1 210px"><label for="biCmp">Compare with</label><select id="biCmp"><option value="prev">Previous period</option><option value="yoy">Same period last year</option></select></div>
+      <div class="bi-field" style="flex:0 1 140px"><label for="biFrom">From</label><input type="month" id="biFrom" value="${st.from}"></div>
+      <div class="bi-field" style="flex:0 1 140px"><label for="biTo">To</label><input type="month" id="biTo" value="${st.to}"></div>
+      <div class="bi-field" style="flex:0 1 180px"><label for="biCmp">Compare with</label><select id="biCmp"><option value="prev">Previous period</option><option value="yoy">Same period last year</option></select></div>
       ${extra || ''}
       <button type="button" class="bi-btn ms-auto" id="biReset">Reset filters</button>
     </div>

@@ -139,7 +139,7 @@ function compareRows(cur, base) {
 }
 
 function render() {
-    const range = (k, t) => `<div class="bi-field" style="flex:0 1 130px"><label for="r_${k}">${t}</label><input type="number" min="0" step="any" id="r_${k}" data-range="${k}" placeholder="Any" value="${B.esc(B.st[k])}"></div>`;
+    const range = (k, t) => `<div class="bi-field" style="flex:0 1 105px;min-width:100px"><label for="r_${k}">${t}</label><input type="number" min="0" step="any" id="r_${k}" data-range="${k}" placeholder="Any" value="${B.esc(B.st[k])}"></div>`;
     B.renderFilters(['company', 'type', 'state', 'branch', 'broadcaster', 'transmitter'], range('min', 'Min bill ₹') + range('max', 'Max bill ₹'));
     $('printNote').textContent = B.describe();
     const { cur, base, all } = B.slice();

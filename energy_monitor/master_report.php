@@ -176,7 +176,7 @@ bill_analytics_assets($data);
             </div>
             <p class="hint mt-2">Covers every location for these dates. The billing filters above do not apply here.</p>
         </form>
-        <div class="bi-kpis" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
+        <div class="bi-kpis" style="grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))">
             <?php foreach ($opsCards as [$label, $value, $note, $color]) { ?>
             <div class="bi-kpi" style="--accent:<?= $color ?>"><div class="k"><?= $label ?></div><div class="v"><?= htmlspecialchars((string) $value) ?></div><div class="s"><?= htmlspecialchars($note) ?></div></div>
             <?php } ?>
