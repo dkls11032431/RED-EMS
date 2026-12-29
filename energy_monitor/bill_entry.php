@@ -182,6 +182,18 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
         $errors[] = 'Common-area new reading is below the opening reading.';
     }
 
+    $correctionOn = isset($_POST['correction_on']);
+    $correctionMonth = (string) ($_POST['correction_month'] ?? '');
+    if ($correctionOn && !preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $correctionMonth)) {
+        $errors[] = 'Choose the month being corrected.';
+    } elseif ($correctionOn && $correctionMonth >= $month) {
+        $errors[] = 'A correction applies to a month before this bill.';
+    }
+    $allowNet = $correctionOn && isset($_POST['correction_allow_net']);
+    $deposit = round((float) ($_POST['security_deposit'] ?? 0), 2);
+    if ($deposit < 0) {
+        $errors[] = 'Additional security deposit cannot be negative.';
+    }
     $posted = $_POST['lines'] ?? [];
     $ownUnits = [];
     $prepared = [];
@@ -217,6 +229,25 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
             'mode' => 'meter',
         ];
     }
+    $beforeAmounts = [];
+    $afterAmounts = [];
+    if ($correctionOn) {
+        foreach ($catalog as $index => $item) {
+            $before = round((float) ($posted[$index]['before'] ?? 0), 2);
+            $afterRaw = trim((string) ($posted[$index]['after'] ?? ''));
+            // A blank corrected amount leaves that broadcaster unchanged.
+            $after = $afterRaw === '' ? $before : round((float) $afterRaw, 2);
+            if ($before < 0 || $after < 0) {
+                $errors[] = $item['broadcaster'] . ' correction amounts cannot be negative.';
+            }
+            $beforeAmounts[] = $before;
+            $afterAmounts[] = $after;
+        }
+        $gapCents = (int) round((array_sum($afterAmounts) - array_sum($beforeAmounts)) * 100);
+        if (!$allowNet && $gapCents !== 0) {
+            $errors[] = 'The corrected amounts differ from the original total by ' . bill_inr($gapCents / 100) . '. Make the totals match, or tick “Allow the correction to change the total” when the utility revised the bill itself.';
+        }
+    }
 
     if ($catalog === []) {
         $errors[] = 'This branch has no broadcasters on the master list.';
@@ -224,7 +255,12 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
 
     if ($errors === []) {
         $commonUnits = round($commonNew - $commonOld, 2);
-        $apportioned = bill_apportion($billAmount, $commonUnits, $ownUnits, $management, $gstRate);
+        $apportioned = bill_adjust(
+            bill_apportion($billAmount, $commonUnits, $ownUnits, $management, $gstRate),
+            $correctionOn ? $beforeAmounts : null,
+            $correctionOn ? $afterAmounts : null,
+            $deposit
+        );
         $now = date('Y-m-d H:i:s');
         $conn->beginTransaction();
         try {
@@ -236,7 +272,8 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                         bill_amount = ?, management_charge = ?, gst_rate = ?,
                         common_old = ?, common_new = ?, common_units = ?,
                         broadcaster_count = ?, dg_capacity = ?, fuel_litres = ?,
-                        runtime_hours = ?, remarks = ?, updated_at = ?
+                        runtime_hours = ?, remarks = ?, correction_month = ?,
+                        correction_allow_net = ?, security_deposit = ?, updated_at = ?
                     WHERE id = ?
                 ");
                 $update->execute([
@@ -248,6 +285,9 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                     $_POST['fuel_litres'] !== '' ? $_POST['fuel_litres'] : null,
                     $_POST['runtime_hours'] !== '' ? $_POST['runtime_hours'] : null,
                     trim((string) ($_POST['remarks'] ?? '')),
+                    $correctionOn ? $correctionMonth : null,
+                    $allowNet ? 1 : 0,
+                    $deposit,
                     $now,
                     $sheetId,
                 ]);
@@ -258,8 +298,10 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                         bill_type, company, state_name, branch_name, bill_month, bill_date,
                         category, utility_name, bill_amount, management_charge, gst_rate,
                         common_old, common_new, common_units, broadcaster_count,
-                        dg_capacity, fuel_litres, runtime_hours, remarks, created_at, updated_at
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        dg_capacity, fuel_litres, runtime_hours, remarks,
+                        correction_month, correction_allow_net, security_deposit,
+                        created_at, updated_at
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ");
                 $insert->execute([
                     $type, $company, $state, $branch, $month, $billDate,
@@ -269,6 +311,9 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                     ($_POST['fuel_litres'] ?? '') !== '' ? $_POST['fuel_litres'] : null,
                     ($_POST['runtime_hours'] ?? '') !== '' ? $_POST['runtime_hours'] : null,
                     trim((string) ($_POST['remarks'] ?? '')),
+                    $correctionOn ? $correctionMonth : null,
+                    $allowNet ? 1 : 0,
+                    $deposit,
                     $now, $now,
                 ]);
                 $sheetId = (int) $conn->lastInsertId();
@@ -278,8 +323,9 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                 INSERT INTO eb_worksheet_lines (
                     worksheet_id, line_no, broadcaster, legal_name, transmitter,
                     old_reading, new_reading, units, common_area_units, total_units,
-                    proportionate_amount, management_charges, gst_amount, invoice_amount, entry_mode
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    proportionate_amount, management_charges, gst_amount, invoice_amount, entry_mode,
+                    correction_before, correction_after, correction_diff, deposit_share, debit_note
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ");
             foreach ($prepared as $i => $row) {
                 $calc = $apportioned[$i];
@@ -299,6 +345,11 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                     $calc['gst'],
                     $calc['invoice'],
                     $row['mode'],
+                    $calc['before'],
+                    $calc['after'],
+                    $calc['difference'],
+                    $calc['deposit'],
+                    $calc['debit'],
                 ]);
             }
             $conn->commit();
@@ -317,6 +368,15 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                 'bill_amount',
                 $type . ' · ' . $company . ' · ' . $branch . ' · ' . $month . ' · ' . $billAmount
             );
+            $where = $type . ' · ' . $branch . ' · ' . $month;
+            if ($correctionOn || !empty($existing['correction_month'])) {
+                ems_log_event($conn, (string) $_SESSION['user'], 'field changed', 'correction',
+                    $where . ' · ' . ($correctionOn ? 'correction for ' . $correctionMonth : 'correction removed'));
+            }
+            if (round((float) ($existing['security_deposit'] ?? 0), 2) != $deposit) {
+                ems_log_event($conn, (string) $_SESSION['user'], 'field changed', 'security_deposit',
+                    $where . ' · ' . (float) ($existing['security_deposit'] ?? 0) . ' → ' . $deposit);
+            }
             $query = http_build_query([
                 'type' => $type,
                 'company' => $company,
@@ -336,6 +396,26 @@ $commonOldValue = $previousCommon !== null
     ? $previousCommon
     : (float) ($existing['common_old'] ?? 0);
 $commonLocked = $previousCommon !== null;
+
+$history = ($branch !== '') ? bill_history_for_catalog(bill_correction_history($conn, $type, $company, $branch, $month), $catalog) : [];
+$priorMonth = date('Y-m', strtotime($month . '-01 -1 month'));
+$storedCorrection = !empty($existing['correction_month']);
+$correctionOn = $storedCorrection;
+$correctionMonth = $storedCorrection ? (string) $existing['correction_month'] : $priorMonth;
+$allowNet = $storedCorrection && !empty($existing['correction_allow_net']);
+$deposit = (float) ($existing['security_deposit'] ?? 0);
+$reposted = isset($_POST['save']);
+if ($reposted) {
+    $correctionOn = isset($_POST['correction_on']);
+    $allowNet = isset($_POST['correction_allow_net']);
+    $deposit = max(0, (float) ($_POST['security_deposit'] ?? 0));
+    if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', (string) ($_POST['correction_month'] ?? ''))) {
+        $correctionMonth = (string) $_POST['correction_month'];
+    }
+    if (!$commonLocked && isset($_POST['common_old'])) {
+        $commonOldValue = (float) $_POST['common_old'];
+    }
+}
 
 $form = [
     'bill_date' => $existing['bill_date'] ?? date('Y-m-d'),
@@ -357,8 +437,9 @@ foreach ($catalog as $i => $item) {
         ? bill_previous_reading($conn, $type, $company, $branch, $month, $item['broadcaster'], $item['transmitter'])
         : null;
     $stored = $existingByKey[$key] ?? null;
-    $old = $previous !== null ? $previous : (float) ($stored['old_reading'] ?? 0);
+    $old = $previous !== null ? $previous : (float) ($_POST['lines'][$i]['old'] ?? ($stored['old_reading'] ?? 0));
     $postedNew = $_POST['lines'][$i]['new'] ?? null;
+    $historyKey = bill_line_key((string) $item['broadcaster'], (string) $item['transmitter']);
     $lineViews[] = [
         'item' => $item,
         'fault' => $branch !== '' ? ems_fault_status($conn, $type, $company, $branch, $item['broadcaster'], $item['transmitter']) : null,
@@ -367,6 +448,12 @@ foreach ($catalog as $i => $item) {
         'old' => $old,
         'locked' => $previous !== null,
         'new' => $postedNew !== null ? $postedNew : ($stored['new_reading'] ?? ''),
+        'before' => $reposted
+            ? ($_POST['lines'][$i]['before'] ?? '')
+            : ($storedCorrection ? ($stored['correction_before'] ?? '') : ($history[$correctionMonth][$historyKey] ?? '')),
+        'after' => $reposted
+            ? ($_POST['lines'][$i]['after'] ?? '')
+            : ($storedCorrection ? ($stored['correction_after'] ?? '') : ''),
         'calc' => $stored,
     ];
 }
@@ -455,6 +542,7 @@ include 'includes/sidebar.php';
     <input type="hidden" name="state_name" value="<?= htmlspecialchars($state) ?>">
     <input type="hidden" name="branch_name" value="<?= htmlspecialchars($branch) ?>">
     <input type="hidden" name="bill_month" value="<?= htmlspecialchars($month) ?>">
+    <button type="submit" name="save" tabindex="-1" aria-hidden="true" style="position:absolute;left:-9999px;">Save</button>
 
     <div class="sheet-head">
         <div>
@@ -490,6 +578,7 @@ include 'includes/sidebar.php';
             <div class="sheet-box mt-2">
                 <div class="small text-muted">Bill Amount</div>
                 <input type="number" step="0.01" min="0" name="bill_amount" id="billAmount" value="<?= htmlspecialchars((string) $form['bill_amount']) ?>" class="form-control text-end" required>
+                <div class="debit-col small mt-1">Net payable <span id="netPayable">0</span></div>
             </div>
         </div>
     </div>
@@ -541,6 +630,40 @@ include 'includes/sidebar.php';
         </div>
     </div>
 
+    <div class="row g-3 mt-1 adjust-panel">
+        <div class="col-lg-7">
+            <div class="border rounded p-3 h-100">
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" role="switch" name="correction_on" id="correctionOn" <?= $correctionOn ? 'checked' : '' ?>>
+                    <label class="form-check-label" for="correctionOn"><strong>Correct a previous month</strong></label>
+                </div>
+                <div class="small text-muted mt-1">Difference = after correction − original amount. It is added to each broadcaster’s debit note this month.</div>
+                <div class="row g-2 mt-1" id="correctionFields">
+                    <div class="col-sm-4">
+                        <label class="small" for="correctionMonth">Month being corrected</label>
+                        <input type="month" name="correction_month" id="correctionMonth" max="<?= $priorMonth ?>" value="<?= htmlspecialchars($correctionMonth) ?>" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-sm-8 d-flex align-items-end">
+                        <div class="form-check mb-1">
+                            <input class="form-check-input" type="checkbox" name="correction_allow_net" id="allowNet" <?= $allowNet ? 'checked' : '' ?>>
+                            <label class="form-check-label small" for="allowNet">Allow the correction to change the total</label>
+                        </div>
+                    </div>
+                    <div class="col-12 small text-muted" id="correctionSource"></div>
+                    <div class="col-12 small fw-semibold" id="correctionBalance"></div>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-5">
+            <div class="border rounded p-3 h-100">
+                <label for="securityDeposit"><strong>Additional security deposit</strong></label>
+                <div class="small text-muted mt-1">Optional. Enter it separately from the Bill Amount. It is split equally across all broadcasters and added to each debit note.</div>
+                <input type="number" step="0.01" min="0" name="security_deposit" id="securityDeposit" value="<?= $deposit > 0 ? htmlspecialchars(number_format($deposit, 2, '.', '')) : '' ?>" class="form-control mt-2" placeholder="0.00">
+                <div class="small text-muted mt-1" id="depositNote"></div>
+            </div>
+        </div>
+    </div>
+
     <?php if ($lineViews === []) { ?>
     <div class="alert alert-warning mt-3">No broadcasters are mapped to this branch yet.</div>
     <?php } ?>
@@ -554,7 +677,7 @@ include 'includes/sidebar.php';
             <strong>Broadcaster No. <?= $i + 1 ?> <?= htmlspecialchars($item['legal_name']) ?></strong>
             <span><?= htmlspecialchars($item['transmitter']) ?></span>
         </div>
-        <table class="table table-bordered sheet-table mb-1">
+        <div class="sheet-scroll"><table class="table table-bordered sheet-table mb-1">
             <thead>
                 <tr>
                     <th>Date</th>
@@ -564,6 +687,11 @@ include 'includes/sidebar.php';
                     <th>Common area Units</th>
                     <th>Total Units</th>
                     <th>Proportionate amount</th>
+                    <th class="correction-col"><span class="corr-label"></span> month amount</th>
+                    <th class="correction-col">After correction <span class="corr-label"></span> month amount</th>
+                    <th class="correction-col">Difference</th>
+                    <th class="deposit-col">Security deposit</th>
+                    <th class="debit-col">Debit note</th>
                     <th>Management charges</th>
                     <th>GST @ 18%</th>
                     <th>Invoice</th>
@@ -588,49 +716,75 @@ include 'includes/sidebar.php';
                     <td class="text-end common">0</td>
                     <td class="text-end total">0</td>
                     <td class="text-end proportionate">0</td>
+                    <td class="correction-col">
+                        <input type="number" step="0.01" min="0" name="lines[<?= $i ?>][before]" class="form-control before-amount" aria-label="Original amount" value="<?= htmlspecialchars((string) $line['before']) ?>">
+                    </td>
+                    <td class="correction-col">
+                        <input type="number" step="0.01" min="0" name="lines[<?= $i ?>][after]" class="form-control after-amount" aria-label="Corrected amount" placeholder="No change" value="<?= htmlspecialchars((string) $line['after']) ?>">
+                    </td>
+                    <td class="text-end correction-col difference">0</td>
+                    <td class="text-end deposit-col deposit">0</td>
+                    <td class="text-end debit-col debit fw-bold">0</td>
                     <td class="text-end management">0</td>
                     <td class="text-end gst">0</td>
                     <td class="text-end invoice">0</td>
                 </tr>
             </tbody>
-        </table>
+        </table></div>
         <?php if (($line['fault'] ?? '') === 'approved') { ?>
         <div class="small text-success mb-2">Approved. Enter the units directly. Revoking the approval turns this field off.</div>
         <?php } elseif (($line['fault'] ?? '') === 'pending') { ?>
         <div class="small text-muted mb-2">Waiting for approval. Direct units stay disabled until then.</div>
         <?php } elseif (in_array(($line['fault_latest'] ?? ''), ['revoked', 'closed', 'rejected'], true)) { ?>
         <div class="small text-danger mb-2">Direct entry is disabled. The last request was <?= htmlspecialchars((string) $line['fault_latest']) ?>.</div>
-        <div class="row g-2 mb-2">
+        <div class="row g-2 mb-2 no-print">
             <div class="col-md-8">
                 <input class="form-control form-control-sm" name="fault_reason[<?= $i ?>]" placeholder="Reason for a new direct-entry request">
             </div>
             <div class="col-md-4">
-                <button class="btn btn-sm btn-outline-secondary" type="submit" name="request_fault" value="<?= $i ?>">Request direct units</button>
+                <button class="btn btn-sm btn-outline-secondary" type="submit" formnovalidate name="request_fault" value="<?= $i ?>">Request direct units</button>
             </div>
         </div>
         <?php } else { ?>
-        <div class="row g-2 mb-2">
+        <div class="row g-2 mb-2 no-print">
             <div class="col-md-8">
                 <input class="form-control form-control-sm" name="fault_reason[<?= $i ?>]" placeholder="Meter faulty — reason for typing units">
             </div>
             <div class="col-md-4">
-                <button class="btn btn-sm btn-outline-secondary" type="submit" name="request_fault" value="<?= $i ?>">Request direct units</button>
+                <button class="btn btn-sm btn-outline-secondary" type="submit" formnovalidate name="request_fault" value="<?= $i ?>">Request direct units</button>
             </div>
         </div>
         <?php } ?>
     </div>
     <?php } ?>
 
-    <table class="table table-bordered sheet-table mt-2" style="max-width:640px; margin-left:auto;">
+    <h6 class="mt-3">Worksheet totals</h6>
+    <div class="sheet-scroll"><table class="table table-bordered sheet-table mt-2 text-end">
+        <thead><tr>
+            <th class="">Units</th>
+            <th class="">Common area</th>
+            <th class="">Total units</th>
+            <th class="">Proportionate</th>
+            <th class="correction-col">Original</th>
+            <th class="correction-col">After correction</th>
+            <th class="correction-col">Difference</th>
+            <th class="deposit-col">Security deposit</th>
+            <th class="debit-col">Debit note</th>
+        </tr></thead>
         <tbody>
             <tr class="fw-semibold">
-                <td id="sumUnits">0</td>
-                <td id="sumCommon">0</td>
-                <td id="sumTotal">0</td>
-                <td id="sumProportion">0</td>
+            <td class="" id="sumUnits">0</td>
+            <td class="" id="sumCommon">0</td>
+            <td class="" id="sumTotal">0</td>
+            <td class="" id="sumProportion">0</td>
+            <td class="correction-col" id="sumBefore">0</td>
+            <td class="correction-col" id="sumAfter">0</td>
+            <td class="correction-col" id="sumDifference">0</td>
+            <td class="deposit-col" id="sumDeposit">0</td>
+            <td class="debit-col" id="sumDebit">0</td>
             </tr>
         </tbody>
-    </table>
+    </table></div>
 
     <div class="mb-3">
         <label>Remarks</label>
@@ -709,6 +863,24 @@ function recalc() {
     const bill = parseFloat(document.getElementById('billAmount').value) || 0;
     const management = parseFloat(document.getElementById('managementCharge').value) || 0;
     const gstEach = Math.round(management * 18) / 100;
+    const correctionOn = document.getElementById('correctionOn').checked;
+    const depositTotal = Math.max(0, parseFloat(document.getElementById('securityDeposit').value) || 0);
+    const depositShares = splitUnits(depositTotal, count);
+    document.getElementById('worksheet').classList.toggle('wide', correctionOn || depositTotal > 0);
+    document.getElementById('correctionFields').style.display = correctionOn ? '' : 'none';
+    document.getElementById('correctionMonth').disabled = !correctionOn;
+    document.querySelectorAll('.before-amount, .after-amount').forEach(input => input.disabled = !correctionOn);
+    const corrValue = document.getElementById('correctionMonth').value;
+    const corrName = /^\d{4}-\d{2}$/.test(corrValue) ? new Date(corrValue + '-01T00:00:00').toLocaleString('en-IN', { month: 'long' }) : 'Previous';
+    document.querySelectorAll('.corr-label').forEach(el => el.textContent = corrName);
+    document.getElementById('correctionSource').textContent = correctionHistory[corrValue]
+        ? 'Original amounts are filled from the saved ' + corrName + ' worksheet. Leave a corrected amount blank to keep it unchanged.'
+        : 'No saved ' + corrName + ' worksheet for this branch. Type the original amounts.';
+    document.getElementById('depositNote').textContent = depositTotal > 0 && count > 0
+        ? inr(depositShares[0]) + ' each for ' + count + ' broadcaster' + (count === 1 ? '' : 's') : '';
+    document.querySelectorAll('.correction-col').forEach(cell => cell.style.display = correctionOn ? '' : 'none');
+    document.querySelectorAll('.deposit-col').forEach(cell => cell.style.display = depositTotal > 0 ? '' : 'none');
+    document.querySelectorAll('.debit-col').forEach(cell => cell.style.display = (correctionOn || depositTotal > 0) ? '' : 'none');
     const own = blocks.map(block => {
         const direct = block.querySelector('.direct-units');
         if (direct) {
@@ -723,7 +895,7 @@ function recalc() {
     let given = 0;
     const billCents = Math.round(bill * 100);
     const sumCents = Math.round(sumTotal * 100);
-    let sumUnits = 0, sumCommon = 0, sumProp = 0;
+    let sumUnits = 0, sumCommon = 0, sumProp = 0, sumBefore = 0, sumAfter = 0, sumDebit = 0;
     blocks.forEach((block, i) => {
         let proportionCents;
         if (i === count - 1) {
@@ -739,7 +911,21 @@ function recalc() {
         }
         block.querySelector('.common').textContent = (shares[i] || 0).toFixed(2);
         block.querySelector('.total').textContent = totals[i].toFixed(2);
+        const before = correctionOn ? Math.round((parseFloat(block.querySelector('.before-amount').value) || 0) * 100) : 0;
+        const afterRaw = block.querySelector('.after-amount').value.trim();
+        const after = !correctionOn ? 0 : (afterRaw === '' ? before : Math.round((parseFloat(afterRaw) || 0) * 100));
+        const difference = after - before;
+        const debit = proportionCents + difference + Math.round((depositShares[i] || 0) * 100);
         block.querySelector('.proportionate').textContent = inr(proportionCents / 100);
+        const diffCell = block.querySelector('.difference');
+        diffCell.textContent = inr(difference / 100);
+        diffCell.classList.toggle('text-danger', difference > 0);
+        diffCell.classList.toggle('text-success', difference < 0);
+        block.querySelector('.deposit').textContent = inr(depositShares[i] || 0);
+        block.querySelector('.debit').textContent = inr(debit / 100);
+        sumBefore += before / 100;
+        sumAfter += after / 100;
+        sumDebit += debit / 100;
         block.querySelector('.management').textContent = inr(management);
         block.querySelector('.gst').textContent = inr(gstEach);
         block.querySelector('.invoice').textContent = inr(management + gstEach);
@@ -751,22 +937,59 @@ function recalc() {
     document.getElementById('sumCommon').textContent = sumCommon.toFixed(2);
     document.getElementById('sumTotal').textContent = (sumUnits + sumCommon).toFixed(2);
     document.getElementById('sumProportion').textContent = inr(sumProp);
+    document.getElementById('sumBefore').textContent = inr(sumBefore);
+    document.getElementById('sumAfter').textContent = inr(sumAfter);
+    document.getElementById('sumDifference').textContent = inr(sumAfter - sumBefore);
+    document.getElementById('sumDeposit').textContent = inr(depositTotal);
+    document.getElementById('sumDebit').textContent = inr(sumDebit);
+    document.getElementById('netPayable').textContent = inr(sumDebit);
+    const balance = document.getElementById('correctionBalance');
+    const gapCents = Math.round((sumAfter - sumBefore) * 100);
+    const allowNet = document.getElementById('allowNet').checked;
+    balance.textContent = gapCents === 0
+        ? 'Balanced: corrected amounts add up to the original total of ' + inr(sumBefore) + '.'
+        : 'Corrected total differs from the original by ' + inr(gapCents / 100) + (allowNet ? '. This changes the net payable.' : '.');
+    balance.className = 'col-12 small fw-semibold ' + (gapCents === 0 ? 'text-success' : (allowNet ? 'text-warning-emphasis' : 'text-danger'));
 }
 
+const correctionHistory = <?= json_encode((object) $history, JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+const lineKeys = <?= json_encode(array_map(function ($line) {
+    return bill_line_key((string) $line['item']['broadcaster'], (string) $line['item']['transmitter']);
+}, $lineViews), JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+document.getElementById('correctionMonth')?.addEventListener('change', event => {
+    const saved = correctionHistory[event.target.value] || {};
+    document.querySelectorAll('.broadcaster-block').forEach((block, index) => {
+        const amount = saved[lineKeys[index]];
+        block.querySelector('.before-amount').value = amount !== undefined ? amount : '';
+        block.querySelector('.after-amount').value = '';
+    });
+    recalc();
+});
 document.getElementById('worksheet')?.addEventListener('input', recalc);
-recalc();
+document.getElementById('worksheet')?.addEventListener('change', recalc);
+if (document.getElementById('worksheet')) recalc();
 </script>
 
 <style>
-.becil-sheet { background:#fff; border:1px solid #d7dde5; padding:18px; }
+.becil-sheet { background:var(--card); border:1px solid #d7dde5; padding:18px; }
 .sheet-head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
-.sheet-title { border:2px solid #222; padding:8px 28px; font-weight:700; letter-spacing:1px; }
-.sheet-box { border:1px solid #222; padding:6px 10px; min-width:140px; text-align:center; font-weight:600; }
+.sheet-title { border:2px solid var(--ink); padding:8px 28px; font-weight:700; letter-spacing:1px; }
+.sheet-box { border:1px solid var(--ink); padding:6px 10px; min-width:140px; text-align:center; font-weight:600; }
 .sheet-table th, .sheet-table td { font-size:13px; vertical-align:middle; }
 .sheet-table input { min-width:90px; }
+.sheet-scroll { overflow-x:auto; }
+.sheet-table .before-amount, .sheet-table .after-amount { min-width:120px; }
+.wide .sheet-scroll th, .wide .sheet-scroll td { font-size:12px; padding:5px 4px; }
+.wide .sheet-scroll input { min-width:78px; padding:4px; font-size:12px; }
+.wide .sheet-scroll .before-amount, .wide .sheet-scroll .after-amount { min-width:92px; }
+.wide .sheet-scroll input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+.wide .sheet-scroll input { -moz-appearance:textfield; }
+.sheet-table td.debit { background:rgba(37,99,235,.12); }
 .broadcaster-block { margin-top:14px; }
 @media print {
-    .sidebar, .btn, form[method="get"] { display:none !important; }
+    .sidebar, .appbar, .btn, form[method="get"], .adjust-panel, .no-print { display:none !important; }
+    .sheet-scroll { overflow:visible; }
+    .sheet-table input, .sheet-table .before-amount, .sheet-table .after-amount { min-width:0; border:0; padding:0; }
     .content { margin:0; }
     .becil-sheet { border:none; }
 }

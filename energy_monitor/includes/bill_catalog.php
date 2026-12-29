@@ -355,6 +355,52 @@ function bill_apportion(float $billAmount, float $commonUnits, array $ownUnits, 
     return $lines;
 }
 
+/**
+ * Carry a previous month's correction and an additional security deposit into each debit note.
+ * Difference = corrected amount − amount originally billed.
+ * The deposit is split equally across the broadcasters.
+ * Debit note = proportionate amount + difference + deposit share.
+ *
+ * @param array<int, array<string, float>> $lines Output of bill_apportion().
+ * @param array<int, float>|null $before Original amounts per line, or null when there is no correction.
+ * @param array<int, float>|null $after Corrected amounts per line.
+ * @return array<int, array<string, float>>
+ */
+function bill_adjust(array $lines, ?array $before, ?array $after, float $deposit): array
+{
+    $shares = bill_split_units(max(0.0, $deposit), count($lines));
+    foreach ($lines as $i => $line) {
+        $beforeCents = $before !== null ? (int) round(((float) ($before[$i] ?? 0)) * 100) : 0;
+        $afterCents = $before !== null ? (int) round(((float) ($after[$i] ?? 0)) * 100) : 0;
+        $diffCents = $afterCents - $beforeCents;
+        $depositCents = (int) round($shares[$i] * 100);
+        $debitCents = (int) round($line['proportionate'] * 100) + $diffCents + $depositCents;
+        $lines[$i]['before'] = $beforeCents / 100;
+        $lines[$i]['after'] = $afterCents / 100;
+        $lines[$i]['difference'] = $diffCents / 100;
+        $lines[$i]['deposit'] = $depositCents / 100;
+        $lines[$i]['debit'] = $debitCents / 100;
+    }
+    return $lines;
+}
+
+function bill_ensure_columns(PDO $conn, string $table, array $wanted): void
+{
+    $have = [];
+    foreach ($conn->query('SHOW COLUMNS FROM `' . $table . '`')->fetchAll(PDO::FETCH_ASSOC) as $column) {
+        $have[strtolower($column['Field'])] = true;
+    }
+    $adds = [];
+    foreach ($wanted as $name => $definition) {
+        if (!isset($have[$name])) {
+            $adds[] = 'ADD COLUMN `' . $name . '` ' . $definition;
+        }
+    }
+    if ($adds !== []) {
+        $conn->exec('ALTER TABLE `' . $table . '` ' . implode(', ', $adds));
+    }
+}
+
 function bill_ensure(PDO $conn): void
 {
     $conn->exec("
@@ -424,6 +470,19 @@ function bill_ensure(PDO $conn): void
             KEY idx_sheet (worksheet_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
+
+    bill_ensure_columns($conn, 'eb_worksheets', [
+        'correction_month' => 'CHAR(7) NULL',
+        'correction_allow_net' => 'TINYINT NOT NULL DEFAULT 0',
+        'security_deposit' => 'DECIMAL(14,2) NOT NULL DEFAULT 0',
+    ]);
+    bill_ensure_columns($conn, 'eb_worksheet_lines', [
+        'correction_before' => 'DECIMAL(14,2) NOT NULL DEFAULT 0',
+        'correction_after' => 'DECIMAL(14,2) NOT NULL DEFAULT 0',
+        'correction_diff' => 'DECIMAL(14,2) NOT NULL DEFAULT 0',
+        'deposit_share' => 'DECIMAL(14,2) NOT NULL DEFAULT 0',
+        'debit_note' => 'DECIMAL(14,2) NULL',
+    ]);
 
     $conn->exec("
         CREATE TABLE IF NOT EXISTS bill_catalog_state (
@@ -754,4 +813,72 @@ function bill_sheet_lines(PDO $conn, int $worksheetId): array
     ");
     $stmt->execute([$worksheetId]);
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** Matches a worksheet line across months even after its spelling was tidied in the catalog. */
+function bill_line_key(string $broadcaster, string $transmitter): string
+{
+    return bill_alias_key($broadcaster) . '|' . bill_name_key($transmitter);
+}
+
+/**
+ * Re-keys saved history to the lines now on the worksheet. When a broadcaster has one line
+ * now and had one line then, the amounts carry over even if its transmitter was edited.
+ *
+ * @param array<int, array<string, mixed>> $catalog
+ * @return array<string, array<string, float>>
+ */
+function bill_history_for_catalog(array $history, array $catalog): array
+{
+    $now = [];
+    foreach ($catalog as $item) {
+        $alias = bill_alias_key((string) $item['broadcaster']);
+        $now[$alias] = ($now[$alias] ?? 0) + 1;
+    }
+    $mapped = [];
+    foreach ($history as $month => $amounts) {
+        $then = [];
+        foreach ($amounts as $key => $amount) {
+            $then[explode('|', (string) $key)[0]][] = $amount;
+        }
+        $mapped[$month] = [];
+        foreach ($catalog as $item) {
+            $key = bill_line_key((string) $item['broadcaster'], (string) $item['transmitter']);
+            $alias = explode('|', $key)[0];
+            if (isset($amounts[$key])) {
+                $mapped[$month][$key] = $amounts[$key];
+            } elseif ($now[$alias] === 1 && count($then[$alias] ?? []) === 1) {
+                $mapped[$month][$key] = $then[$alias][0];
+            }
+        }
+    }
+    return $mapped;
+}
+
+/**
+ * Amounts already billed for earlier months at a branch, keyed by month and then
+ * bill_line_key(). A later correction of a month replaces its original amount.
+ *
+ * @return array<string, array<string, float>>
+ */
+function bill_correction_history(PDO $conn, string $billType, string $company, string $branch, string $month): array
+{
+    $stmt = $conn->prepare("
+        SELECT w.bill_month, w.correction_month, l.broadcaster, l.transmitter,
+               l.proportionate_amount, l.correction_after
+        FROM eb_worksheets w
+        INNER JOIN eb_worksheet_lines l ON l.worksheet_id = w.id
+        WHERE w.bill_type = ? AND w.company = ? AND w.branch_name = ? AND w.bill_month < ?
+        ORDER BY w.bill_month ASC, l.line_no ASC
+    ");
+    $stmt->execute([$billType, $company, $branch, $month]);
+    $history = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $key = bill_line_key((string) $row['broadcaster'], (string) $row['transmitter']);
+        $history[$row['bill_month']][$key] = (float) $row['proportionate_amount'];
+        if (!empty($row['correction_month'])) {
+            $history[$row['correction_month']][$key] = (float) $row['correction_after'];
+        }
+    }
+    return $history;
 }
