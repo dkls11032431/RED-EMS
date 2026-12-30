@@ -282,13 +282,14 @@ function render() {
 
     // Detail
     const row = (name, x, pr, k, was) => ({ k, name, cost: x.cost, prev: was ? was.cost : null, moved: was ? x.cost - was.cost : null, invoice: x.invoice, share: a.cost ? x.cost / a.cost * 100 : 0, dCost: B.change(pr, 'cost'), units: x.units, dUnits: B.change(pr, 'units'),
-        rate: x.rate, dRate: B.change(pr, 'rate'), perTx: x.perTx, commonPct: x.commonPct, diff: x.diff, deposit: x.deposit, debit: x.debit, bills: x.bills });
+        rate: x.rate, dRate: B.change(pr, 'rate'), perTx: x.perTx, commonPct: x.commonPct, diff: x.diff, deposit: x.deposit, refund: x.refund, debit: x.debit, bills: x.bills });
     $('detailTitle').textContent = B.DIMS[dim] + ' comparison';
     const cols = [{ k: 'name', t: B.DIMS[dim] }, { k: 'bills', t: 'Bills', f: 'num' }, { k: 'prev', t: 'Previous', f: 'inr' }, { k: 'cost', t: 'Energy cost', f: 'inr' }, { k: 'moved', t: 'Difference', f: 'inr' }, { k: 'share', t: 'Share', f: 'bar' }, { k: 'dCost', t: 'Cost chg', f: 'delta' },
         { k: 'units', t: 'Units', f: 'num' }, { k: 'dUnits', t: 'Units chg', f: 'delta' }, { k: 'rate', t: '₹/unit', f: 'inr2' }, { k: 'dRate', t: 'Rate chg', f: 'delta' },
         { k: 'perTx', t: 'Units/tx/mo', f: 'num' }, { k: 'commonPct', t: 'Common', f: 'pct' }];
     if (cur.some(r => r.s.corr)) cols.push({ k: 'diff', t: 'Correction', f: 'inr' });
     if (a.deposit) cols.push({ k: 'deposit', t: 'Deposit', f: 'inr' });
+    if (a.refund) cols.push({ k: 'refund', t: 'ASD refund', f: 'inr' });
     cols.push({ k: 'debit', t: 'Debit note', f: 'inr' }, { k: 'invoice', t: 'Mgmt invoice', f: 'inr' });
     B.table('detail', cols, cmp.map(r => row(r.name, r.a, r.p, r.k, r.base)), { sort: 'cost', total: row('Total', a, p, '', base.length ? B.agg(base) : null), search: () => $('search').value, pick: r => B.setFilter(dim, r.k) });
     $('search').oninput = () => B.tableState.detail.draw();

@@ -17,14 +17,17 @@ $company = strtoupper($_GET['company'] ?? '');
 $type = strtoupper($_GET['type'] ?? '');
 $branch = $_GET['branch'] ?? '';
 
-$sql = "SELECT * FROM eb_worksheets WHERE bill_type IN ('BECIL', 'NON_BECIL', 'DG')";
+$sql = "SELECT w.*, (
+    SELECT SUM(COALESCE(l.debit_note, l.proportionate_amount))
+    FROM eb_worksheet_lines l WHERE l.worksheet_id = w.id
+) AS net_amount FROM eb_worksheets w WHERE w.bill_type IN ('BECIL', 'NON_BECIL', 'DG')";
 $params = [];
 if (in_array($company, ['KAL', 'SAFL'], true)) {
-    $sql .= ' AND company = ?';
+    $sql .= ' AND w.company = ?';
     $params[] = $company;
 }
 if (in_array($type, ['BECIL', 'NON_BECIL', 'DG'], true)) {
-    $sql .= ' AND bill_type = ?';
+    $sql .= ' AND w.bill_type = ?';
     $params[] = $type;
 }
 if (!sees_all_sites()) {
@@ -32,16 +35,16 @@ if (!sees_all_sites()) {
         $branch = '';
     }
     if ($branch === '') {
-        [$clause, $scope] = scope_branch_clause('branch_name');
+        [$clause, $scope] = scope_branch_clause('w.branch_name');
         $sql .= $clause;
         $params = array_merge($params, $scope);
     }
 }
 if ($branch !== '') {
-    $sql .= ' AND branch_name = ?';
+    $sql .= ' AND w.branch_name = ?';
     $params[] = $branch;
 }
-$sql .= ' ORDER BY bill_month DESC, branch_name';
+$sql .= ' ORDER BY w.bill_month DESC, w.branch_name';
 $stmt = $conn->prepare($sql);
 $stmt->execute($params);
 $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -95,13 +98,15 @@ include 'includes/sidebar.php';
             <th>Common units</th>
             <th>Bill amount</th>
             <th>Security deposit</th>
+            <th>Interest on ASD</th>
+            <th>Net bill amount</th>
             <th>Correction for</th>
             <th></th>
         </tr>
     </thead>
     <tbody>
     <?php if ($rows === []) { ?>
-    <tr><td colspan="11">No EB worksheets saved yet.</td></tr>
+    <tr><td colspan="13">No EB worksheets saved yet.</td></tr>
     <?php } ?>
     <?php foreach ($rows as $row) {
         $open = 'bill_entry.php?' . http_build_query([
@@ -122,6 +127,8 @@ include 'includes/sidebar.php';
         <td class="text-end"><?= number_format((float) $row['common_units'], 2) ?></td>
         <td class="text-end"><?= bill_inr($row['bill_amount']) ?></td>
         <td class="text-end"><?= (float) ($row['security_deposit'] ?? 0) > 0 ? bill_inr($row['security_deposit']) : '–' ?></td>
+        <td class="text-end"><?= (float) ($row['security_refund'] ?? 0) > 0 ? bill_inr(-1 * (float) $row['security_refund']) : '–' ?></td>
+        <td class="text-end"><?= bill_inr($row['net_amount'] !== null ? $row['net_amount'] : ((float) $row['bill_amount'] + (float) ($row['security_deposit'] ?? 0) - (float) ($row['security_refund'] ?? 0))) ?></td>
         <td><?= htmlspecialchars((string) ($row['correction_month'] ?? '') ?: '–') ?></td>
         <td><a href="<?= htmlspecialchars($open) ?>">Open</a></td>
     </tr>
