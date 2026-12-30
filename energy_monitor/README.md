@@ -68,7 +68,9 @@ Turn on **Correct a previous month** on a worksheet and pick the month. The orig
 
 **Additional security deposit** is optional and is entered separately from the Bill Amount. It is split equally across all broadcasters on the worksheet.
 
-Debit note = proportionate amount + difference + deposit share. The management invoice is unchanged.
+**Security deposit refund** is the Interest on ASD credit on the utility bill. Enter the credit as a positive amount. The worksheet shows it as a negative Interest on ASD, splits it equally, and subtracts each share from that broadcaster’s debit note. Net Bill Amount is the Bill Amount plus Interest on ASD, plus any deposit or correction that changes the total.
+
+Debit note = proportionate amount + difference + deposit share − refund share. The management invoice is unchanged. Bill Amount stays the gross utility bill.
 
 ### Bill comparison and management summary
 

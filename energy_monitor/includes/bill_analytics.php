@@ -23,6 +23,7 @@ function bill_analytics_data(PDO $conn): array
             (float) ($row['fuel_litres'] ?? 0), (float) ($row['runtime_hours'] ?? 0),
             (string) ($row['bill_date'] ?? ''), !empty($row['bill_pdf']) ? 1 : 0,
             (string) ($row['utility_name'] ?? ''), (string) ($row['dg_capacity'] ?? ''),
+            (float) ($row['security_refund'] ?? 0),
         ];
     }
 
@@ -44,6 +45,7 @@ function bill_analytics_data(PDO $conn): array
             (float) $row['deposit_share'],
             $row['debit_note'] === null ? $cost : (float) $row['debit_note'],
             bill_line_key((string) $row['broadcaster'], (string) $row['transmitter']),
+            (float) ($row['refund_share'] ?? 0),
         ];
     }
 
@@ -181,12 +183,12 @@ const TYPE = { BECIL: 'EB BECIL', NON_BECIL: 'EB Non-BECIL', DG: 'DG' };
 const COLORS = ['#2563eb', '#0ea5e9', '#14b8a6', '#f59e0b', '#ec4899', '#8b5cf6', '#84cc16', '#f97316', '#64748b', '#06b6d4'];
 const TYPE_COLOR = { BECIL: '#16a34a', NON_BECIL: '#0ea5e9', DG: '#f08a00' };
 const CO_COLOR = { KAL: '#2563eb', SAFL: '#0ea5e9' };
-const sheets = D.sheets.map((s, i) => ({ i, month: s[0], company: s[1], state: s[2], branch: s[3], type: s[4], category: s[5], bill: s[6], deposit: s[7], corr: s[8], fuel: s[9], runtime: s[10], date: s[11], pdf: s[12], utility: s[13], capacity: s[14] }));
+const sheets = D.sheets.map((s, i) => ({ i, month: s[0], company: s[1], state: s[2], branch: s[3], type: s[4], category: s[5], bill: s[6], deposit: s[7], corr: s[8], fuel: s[9], runtime: s[10], date: s[11], pdf: s[12], utility: s[13], capacity: s[14], refund: s[15] || 0 }));
 const rows = D.lines.map(l => {
     const s = sheets[l[0]];
     return { s, month: s.month, company: s.company, state: s.state, branch: s.branch, type: s.type, category: s.category,
         broadcaster: l[1], transmitter: l[2] || 'Unspecified', own: l[3], common: l[4], units: l[5], cost: l[6], mgmt: l[7], gst: l[8],
-        before: l[9], after: l[10], diff: l[11], deposit: l[12], debit: l[13],
+        before: l[9], after: l[10], diff: l[11], deposit: l[12], debit: l[13], refund: l[15] || 0,
         key: s.branch + '|' + s.type + '|' + l[14] };
 });
 
@@ -261,10 +263,10 @@ function slice(skip) {
 }
 
 function agg(list) {
-    const a = { cost: 0, units: 0, own: 0, common: 0, mgmt: 0, gst: 0, before: 0, after: 0, diff: 0, deposit: 0, debit: 0, eb: 0, dg: 0, n: list.length };
+    const a = { cost: 0, units: 0, own: 0, common: 0, mgmt: 0, gst: 0, before: 0, after: 0, diff: 0, deposit: 0, refund: 0, debit: 0, eb: 0, dg: 0, n: list.length };
     const bills = new Set(), branches = new Set(), months = new Set();
     for (const r of list) {
-        for (const k of ['cost', 'units', 'own', 'common', 'mgmt', 'gst', 'before', 'after', 'diff', 'deposit', 'debit']) a[k] += r[k];
+        for (const k of ['cost', 'units', 'own', 'common', 'mgmt', 'gst', 'before', 'after', 'diff', 'deposit', 'refund', 'debit']) a[k] += r[k];
         if (r.type === 'DG') a.dg += r.cost; else a.eb += r.cost;
         bills.add(r.s.i); branches.add(r.branch); months.add(r.month);
     }

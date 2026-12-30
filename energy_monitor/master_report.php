@@ -247,13 +247,13 @@ const REPORTS = {
     broadcaster: { t: 'Broadcaster', h: 'What each broadcaster owes across all branches.', build: d => Object.assign(grouped('broadcaster', d), { cols: [C('name', 'Broadcaster'), C('branches', 'Branches', 'num'), C('units', 'Units', 'num'), C('cost', 'Energy cost', 'inr'), C('dCost', 'Cost chg', 'delta'), C('diff', 'Correction', 'inr'), C('deposit', 'Deposit', 'inr'), C('debit', 'Debit note', 'inr'), C('mgmt', 'Mgmt fees', 'inr'), C('gst', 'GST', 'inr'), C('invoice', 'Invoice', 'inr')], sort: 'debit' }) },
     transmitter: { t: 'Transmitter', h: 'Average consumption per transmitter model, so models with different counts compare fairly.', build: d => Object.assign(grouped('transmitter', d), { cols: [C('name', 'Transmitter'), C('branches', 'Branches', 'num'), C('n', 'Tx-months', 'num'), C('own', 'Metered units', 'num'), C('perTx', 'Units/tx/mo', 'num'), C('costPerTx', 'Cost/tx/mo', 'inr'), C('cost', 'Energy cost', 'inr')], sort: 'perTx' }) },
     register: { t: 'Bill register', h: 'Every saved worksheet in the period.', build: d => ({
-        cols: [C('month', 'Month'), C('branch', 'Branch'), C('company', 'Company'), C('type', 'Type'), C('category', 'Cat'), C('utility', 'Received from'), C('units', 'Units', 'num'), C('cost', 'Energy cost', 'inr'), C('rate', '₹/unit', 'inr2'), C('deposit', 'Deposit', 'inr'), C('debit', 'Debit note', 'inr'), C('pdf', 'PDF'), open],
+        cols: [C('month', 'Month'), C('branch', 'Branch'), C('company', 'Company'), C('type', 'Type'), C('category', 'Cat'), C('utility', 'Received from'), C('units', 'Units', 'num'), C('cost', 'Energy cost', 'inr'), C('rate', '₹/unit', 'inr2'), C('deposit', 'Deposit', 'inr'), C('refund', 'ASD refund', 'inr'), C('debit', 'Debit note', 'inr'), C('pdf', 'PDF'), open],
         rows: perSheet(d.cur).map(r => Object.assign(r, { utility: r.s.utility, pdf: r.s.pdf ? 'Attached' : 'Missing' })), sort: 'month',
-        total: list => { const t = sum(list, ['units', 'cost', 'deposit', 'debit'], 'month'); t.rate = t.units ? t.cost / t.units : null; return t; } }) },
-    adjust: { t: 'Corrections & deposits', h: 'Previous-month corrections and additional security deposits, per broadcaster.', build: d => ({
-        cols: [C('month', 'Month'), C('branch', 'Branch'), C('broadcaster', 'Broadcaster'), C('corr', 'Corrected month'), C('before', 'Original', 'inr'), C('after', 'Corrected', 'inr'), C('diff', 'Difference', 'inr'), C('deposit', 'Deposit share', 'inr2'), C('cost', 'Proportionate', 'inr'), C('debit', 'Debit note', 'inr'), open],
-        rows: d.cur.filter(r => r.s.corr || r.deposit).map(r => Object.assign({}, r, { corr: r.s.corr || '–' })), sort: 'month', empty: 'No corrections or security deposits in this period.',
-        total: list => sum(list, ['before', 'after', 'diff', 'deposit', 'cost', 'debit'], 'month') }) },
+        total: list => { const t = sum(list, ['units', 'cost', 'deposit', 'refund', 'debit'], 'month'); t.rate = t.units ? t.cost / t.units : null; return t; } }) },
+    adjust: { t: 'Corrections & deposits', h: 'Previous-month corrections, additional security deposits, and security deposit refunds, per broadcaster.', build: d => ({
+        cols: [C('month', 'Month'), C('branch', 'Branch'), C('broadcaster', 'Broadcaster'), C('corr', 'Corrected month'), C('before', 'Original', 'inr'), C('after', 'Corrected', 'inr'), C('diff', 'Difference', 'inr'), C('deposit', 'Deposit share', 'inr2'), C('refund', 'ASD refund', 'inr2'), C('cost', 'Proportionate', 'inr'), C('debit', 'Debit note', 'inr'), open],
+        rows: d.cur.filter(r => r.s.corr || r.deposit || r.refund).map(r => Object.assign({}, r, { corr: r.s.corr || '–' })), sort: 'month', empty: 'No corrections, security deposits, or security deposit refunds in this period.',
+        total: list => sum(list, ['before', 'after', 'diff', 'deposit', 'refund', 'cost', 'debit'], 'month') }) },
     missing: { t: 'Missing bills', h: 'Branches with no worksheet for the last month of the period.', build: d => {
         const cov = coverage(d.cur), last = {};
         d.all.forEach(r => { if (r.month <= B.st.to && (!last[r.branch] || r.month > last[r.branch].month)) last[r.branch] = r.s; });
@@ -328,7 +328,7 @@ function render() {
     const dgHeavy = [...B.group(cur, r => r.branch)].map(([k, l]) => [k, B.agg(l)]).filter(x => x[1].dg > 0).sort((x, y) => y[1].dg / y[1].cost - x[1].dg / x[1].cost)[0];
     if (dgHeavy) ins.push(B.insight('DG dependence', `<b>${B.esc(dgHeavy[0])}</b> relies most on diesel: ${B.num(dgHeavy[1].dg / dgHeavy[1].cost * 100, 0)}% of its spend.`, '#f08a00'));
     const corrected = cur.filter(r => r.diff > 0).reduce((s, r) => s + r.diff, 0);
-    ins.push(B.insight('Adjustments', `${B.inrS(a.deposit)} in security deposits and ${B.inrS(corrected)} moved by corrections. Debit notes total <b>${B.inrS(a.debit)}</b>.`, '#0ea5e9'));
+    ins.push(B.insight('Adjustments', `${B.inrS(a.deposit)} in security deposits, ${B.inrS(a.refund)} refunded as Interest on ASD, and ${B.inrS(corrected)} moved by corrections. Debit notes total <b>${B.inrS(a.debit)}</b>.`, '#0ea5e9'));
     const noPdf = [...a.billSet].filter(i => !B.sheets[i].pdf).length;
     ins.push(B.insight('Pending', `<b>${cov.sites.length - cov.done}</b> branches have no bill for ${B.mLabel(B.st.to)}. ${noPdf} of ${a.bills} bills have no PDF attached.`, '#f59e0b'));
     $('insights').innerHTML = ins.join('');

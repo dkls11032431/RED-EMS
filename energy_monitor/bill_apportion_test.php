@@ -59,4 +59,14 @@ assert(abs(array_sum(array_column($withDeposit, 'deposit')) - 1000) < 0.001);
 assert(abs(array_sum(array_column($withDeposit, 'debit')) - 577431) < 0.001);
 assert($withDeposit[0]['difference'] == 0);
 
+// Bangalore, April 2026: Interest on ASD is a security deposit refund, split equally.
+$bangalore = array_map(function ($amount) { return ['proportionate' => $amount]; }, [125037, 144812, 130717, 87602, 68575, 108755, 72319, 168467]);
+$refunded = bill_adjust($bangalore, null, null, 0, 162966);
+assert(abs(array_sum(array_column($refunded, 'refund')) - 162966) < 0.001);
+assert(abs(array_sum(array_column($refunded, 'interest')) + 162966) < 0.001);
+assert(abs(array_sum(array_column($refunded, 'proportionate')) - 906284) < 0.001);
+assert(abs(array_sum(array_column($refunded, 'debit')) - (906284 - 162966)) < 0.001);
+assert($refunded[0]['interest'] < 0);
+assert(abs($refunded[0]['debit'] - ($refunded[0]['proportionate'] + $refunded[0]['interest'])) < 0.001);
+
 echo "bill_apportion_test: ok\n";

@@ -356,29 +356,35 @@ function bill_apportion(float $billAmount, float $commonUnits, array $ownUnits, 
 }
 
 /**
- * Carry a previous month's correction and an additional security deposit into each debit note.
+ * Carry a previous month's correction, an additional security deposit, and a
+ * security deposit refund (Interest on ASD) into each debit note.
  * Difference = corrected amount − amount originally billed.
- * The deposit is split equally across the broadcasters.
- * Debit note = proportionate amount + difference + deposit share.
+ * The deposit and the refund are each split equally across the broadcasters.
+ * Interest on ASD is the refund shown as a credit.
+ * Debit note = proportionate amount + difference + deposit share − refund share.
  *
  * @param array<int, array<string, float>> $lines Output of bill_apportion().
  * @param array<int, float>|null $before Original amounts per line, or null when there is no correction.
  * @param array<int, float>|null $after Corrected amounts per line.
  * @return array<int, array<string, float>>
  */
-function bill_adjust(array $lines, ?array $before, ?array $after, float $deposit): array
+function bill_adjust(array $lines, ?array $before, ?array $after, float $deposit, float $refund = 0.0): array
 {
     $shares = bill_split_units(max(0.0, $deposit), count($lines));
+    $refundShares = bill_split_units(max(0.0, $refund), count($lines));
     foreach ($lines as $i => $line) {
         $beforeCents = $before !== null ? (int) round(((float) ($before[$i] ?? 0)) * 100) : 0;
         $afterCents = $before !== null ? (int) round(((float) ($after[$i] ?? 0)) * 100) : 0;
         $diffCents = $afterCents - $beforeCents;
         $depositCents = (int) round($shares[$i] * 100);
-        $debitCents = (int) round($line['proportionate'] * 100) + $diffCents + $depositCents;
+        $refundCents = (int) round(($refundShares[$i] ?? 0) * 100);
+        $debitCents = (int) round($line['proportionate'] * 100) + $diffCents + $depositCents - $refundCents;
         $lines[$i]['before'] = $beforeCents / 100;
         $lines[$i]['after'] = $afterCents / 100;
         $lines[$i]['difference'] = $diffCents / 100;
         $lines[$i]['deposit'] = $depositCents / 100;
+        $lines[$i]['refund'] = $refundCents / 100;
+        $lines[$i]['interest'] = -$refundCents / 100;
         $lines[$i]['debit'] = $debitCents / 100;
     }
     return $lines;
@@ -475,12 +481,14 @@ function bill_ensure(PDO $conn): void
         'correction_month' => 'CHAR(7) NULL',
         'correction_allow_net' => 'TINYINT NOT NULL DEFAULT 0',
         'security_deposit' => 'DECIMAL(14,2) NOT NULL DEFAULT 0',
+        'security_refund' => 'DECIMAL(14,2) NOT NULL DEFAULT 0',
     ]);
     bill_ensure_columns($conn, 'eb_worksheet_lines', [
         'correction_before' => 'DECIMAL(14,2) NOT NULL DEFAULT 0',
         'correction_after' => 'DECIMAL(14,2) NOT NULL DEFAULT 0',
         'correction_diff' => 'DECIMAL(14,2) NOT NULL DEFAULT 0',
         'deposit_share' => 'DECIMAL(14,2) NOT NULL DEFAULT 0',
+        'refund_share' => 'DECIMAL(14,2) NOT NULL DEFAULT 0',
         'debit_note' => 'DECIMAL(14,2) NULL',
     ]);
 

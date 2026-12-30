@@ -194,6 +194,10 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
     if ($deposit < 0) {
         $errors[] = 'Additional security deposit cannot be negative.';
     }
+    $refund = round(abs((float) ($_POST['security_refund'] ?? 0)), 2);
+    if ($refund < 0) {
+        $errors[] = 'Security deposit refund cannot be negative.';
+    }
     $posted = $_POST['lines'] ?? [];
     $ownUnits = [];
     $prepared = [];
@@ -259,7 +263,8 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
             bill_apportion($billAmount, $commonUnits, $ownUnits, $management, $gstRate),
             $correctionOn ? $beforeAmounts : null,
             $correctionOn ? $afterAmounts : null,
-            $deposit
+            $deposit,
+            $refund
         );
         $now = date('Y-m-d H:i:s');
         $conn->beginTransaction();
@@ -273,7 +278,7 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                         common_old = ?, common_new = ?, common_units = ?,
                         broadcaster_count = ?, dg_capacity = ?, fuel_litres = ?,
                         runtime_hours = ?, remarks = ?, correction_month = ?,
-                        correction_allow_net = ?, security_deposit = ?, updated_at = ?
+                        correction_allow_net = ?, security_deposit = ?, security_refund = ?, updated_at = ?
                     WHERE id = ?
                 ");
                 $update->execute([
@@ -288,6 +293,7 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                     $correctionOn ? $correctionMonth : null,
                     $allowNet ? 1 : 0,
                     $deposit,
+                    $refund,
                     $now,
                     $sheetId,
                 ]);
@@ -299,9 +305,9 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                         category, utility_name, bill_amount, management_charge, gst_rate,
                         common_old, common_new, common_units, broadcaster_count,
                         dg_capacity, fuel_litres, runtime_hours, remarks,
-                        correction_month, correction_allow_net, security_deposit,
+                        correction_month, correction_allow_net, security_deposit, security_refund,
                         created_at, updated_at
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ");
                 $insert->execute([
                     $type, $company, $state, $branch, $month, $billDate,
@@ -314,6 +320,7 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                     $correctionOn ? $correctionMonth : null,
                     $allowNet ? 1 : 0,
                     $deposit,
+                    $refund,
                     $now, $now,
                 ]);
                 $sheetId = (int) $conn->lastInsertId();
@@ -324,8 +331,8 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                     worksheet_id, line_no, broadcaster, legal_name, transmitter,
                     old_reading, new_reading, units, common_area_units, total_units,
                     proportionate_amount, management_charges, gst_amount, invoice_amount, entry_mode,
-                    correction_before, correction_after, correction_diff, deposit_share, debit_note
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    correction_before, correction_after, correction_diff, deposit_share, refund_share, debit_note
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ");
             foreach ($prepared as $i => $row) {
                 $calc = $apportioned[$i];
@@ -349,6 +356,7 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                     $calc['after'],
                     $calc['difference'],
                     $calc['deposit'],
+                    $calc['refund'],
                     $calc['debit'],
                 ]);
             }
@@ -377,6 +385,10 @@ if (isset($_POST['save']) && $branch !== '' && user_can_branch($branch)) {
                 ems_log_event($conn, (string) $_SESSION['user'], 'field changed', 'security_deposit',
                     $where . ' · ' . (float) ($existing['security_deposit'] ?? 0) . ' → ' . $deposit);
             }
+            if (round((float) ($existing['security_refund'] ?? 0), 2) != $refund) {
+                ems_log_event($conn, (string) $_SESSION['user'], 'field changed', 'security_refund',
+                    $where . ' · ' . (float) ($existing['security_refund'] ?? 0) . ' → ' . $refund);
+            }
             $query = http_build_query([
                 'type' => $type,
                 'company' => $company,
@@ -404,11 +416,13 @@ $correctionOn = $storedCorrection;
 $correctionMonth = $storedCorrection ? (string) $existing['correction_month'] : $priorMonth;
 $allowNet = $storedCorrection && !empty($existing['correction_allow_net']);
 $deposit = (float) ($existing['security_deposit'] ?? 0);
+$refund = (float) ($existing['security_refund'] ?? 0);
 $reposted = isset($_POST['save']);
 if ($reposted) {
     $correctionOn = isset($_POST['correction_on']);
     $allowNet = isset($_POST['correction_allow_net']);
     $deposit = max(0, (float) ($_POST['security_deposit'] ?? 0));
+    $refund = abs((float) ($_POST['security_refund'] ?? 0));
     if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', (string) ($_POST['correction_month'] ?? ''))) {
         $correctionMonth = (string) $_POST['correction_month'];
     }
@@ -578,7 +592,8 @@ include 'includes/sidebar.php';
             <div class="sheet-box mt-2">
                 <div class="small text-muted">Bill Amount</div>
                 <input type="number" step="0.01" min="0" name="bill_amount" id="billAmount" value="<?= htmlspecialchars((string) $form['bill_amount']) ?>" class="form-control text-end" required>
-                <div class="debit-col small mt-1">Net payable <span id="netPayable">0</span></div>
+                <div class="small mt-1">Interest on ASD <span id="interestAsd">0</span></div>
+                <div class="small mt-1">Net Bill Amount <span id="netPayable">0</span></div>
             </div>
         </div>
     </div>
@@ -631,7 +646,7 @@ include 'includes/sidebar.php';
     </div>
 
     <div class="row g-3 mt-1 adjust-panel">
-        <div class="col-lg-7">
+        <div class="col-lg-6">
             <div class="border rounded p-3 h-100">
                 <div class="form-check form-switch">
                     <input class="form-check-input" type="checkbox" role="switch" name="correction_on" id="correctionOn" <?= $correctionOn ? 'checked' : '' ?>>
@@ -654,12 +669,20 @@ include 'includes/sidebar.php';
                 </div>
             </div>
         </div>
-        <div class="col-lg-5">
+        <div class="col-lg-3">
             <div class="border rounded p-3 h-100">
                 <label for="securityDeposit"><strong>Additional security deposit</strong></label>
-                <div class="small text-muted mt-1">Optional. Enter it separately from the Bill Amount. It is split equally across all broadcasters and added to each debit note.</div>
+                <div class="small text-muted mt-1">Optional. Split equally and added to each debit note.</div>
                 <input type="number" step="0.01" min="0" name="security_deposit" id="securityDeposit" value="<?= $deposit > 0 ? htmlspecialchars(number_format($deposit, 2, '.', '')) : '' ?>" class="form-control mt-2" placeholder="0.00">
                 <div class="small text-muted mt-1" id="depositNote"></div>
+            </div>
+        </div>
+        <div class="col-lg-3">
+            <div class="border rounded p-3 h-100">
+                <label for="securityRefund"><strong>Security deposit refund</strong></label>
+                <div class="small text-muted mt-1">Interest on ASD from the utility bill. Enter the credit as a positive amount. It is split equally and subtracted from each debit note.</div>
+                <input type="number" step="0.01" name="security_refund" id="securityRefund" value="<?= $refund > 0 ? htmlspecialchars(number_format($refund, 2, '.', '')) : '' ?>" class="form-control mt-2" placeholder="0.00">
+                <div class="small text-muted mt-1" id="refundNote"></div>
             </div>
         </div>
     </div>
@@ -691,6 +714,7 @@ include 'includes/sidebar.php';
                     <th class="correction-col">After correction <span class="corr-label"></span> month amount</th>
                     <th class="correction-col">Difference</th>
                     <th class="deposit-col">Security deposit</th>
+                    <th class="refund-col">Interest on ASD</th>
                     <th class="debit-col">Debit note</th>
                     <th>Management charges</th>
                     <th>GST @ 18%</th>
@@ -724,6 +748,7 @@ include 'includes/sidebar.php';
                     </td>
                     <td class="text-end correction-col difference">0</td>
                     <td class="text-end deposit-col deposit">0</td>
+                    <td class="text-end refund-col interest">0</td>
                     <td class="text-end debit-col debit fw-bold">0</td>
                     <td class="text-end management">0</td>
                     <td class="text-end gst">0</td>
@@ -769,6 +794,7 @@ include 'includes/sidebar.php';
             <th class="correction-col">After correction</th>
             <th class="correction-col">Difference</th>
             <th class="deposit-col">Security deposit</th>
+            <th class="refund-col">Interest on ASD</th>
             <th class="debit-col">Debit note</th>
         </tr></thead>
         <tbody>
@@ -781,6 +807,7 @@ include 'includes/sidebar.php';
             <td class="correction-col" id="sumAfter">0</td>
             <td class="correction-col" id="sumDifference">0</td>
             <td class="deposit-col" id="sumDeposit">0</td>
+            <td class="refund-col" id="sumInterest">0</td>
             <td class="debit-col" id="sumDebit">0</td>
             </tr>
         </tbody>
@@ -866,7 +893,9 @@ function recalc() {
     const correctionOn = document.getElementById('correctionOn').checked;
     const depositTotal = Math.max(0, parseFloat(document.getElementById('securityDeposit').value) || 0);
     const depositShares = splitUnits(depositTotal, count);
-    document.getElementById('worksheet').classList.toggle('wide', correctionOn || depositTotal > 0);
+    const refundTotal = Math.abs(parseFloat(document.getElementById('securityRefund').value) || 0);
+    const refundShares = splitUnits(refundTotal, count);
+    document.getElementById('worksheet').classList.toggle('wide', correctionOn || depositTotal > 0 || refundTotal > 0);
     document.getElementById('correctionFields').style.display = correctionOn ? '' : 'none';
     document.getElementById('correctionMonth').disabled = !correctionOn;
     document.querySelectorAll('.before-amount, .after-amount').forEach(input => input.disabled = !correctionOn);
@@ -878,9 +907,12 @@ function recalc() {
         : 'No saved ' + corrName + ' worksheet for this branch. Type the original amounts.';
     document.getElementById('depositNote').textContent = depositTotal > 0 && count > 0
         ? inr(depositShares[0]) + ' each for ' + count + ' broadcaster' + (count === 1 ? '' : 's') : '';
+    document.getElementById('refundNote').textContent = refundTotal > 0 && count > 0
+        ? 'Interest on ASD ' + inr(-refundShares[0]) + ' each for ' + count + ' broadcaster' + (count === 1 ? '' : 's') : '';
     document.querySelectorAll('.correction-col').forEach(cell => cell.style.display = correctionOn ? '' : 'none');
     document.querySelectorAll('.deposit-col').forEach(cell => cell.style.display = depositTotal > 0 ? '' : 'none');
-    document.querySelectorAll('.debit-col').forEach(cell => cell.style.display = (correctionOn || depositTotal > 0) ? '' : 'none');
+    document.querySelectorAll('.refund-col').forEach(cell => cell.style.display = refundTotal > 0 ? '' : 'none');
+    document.querySelectorAll('.debit-col').forEach(cell => cell.style.display = (correctionOn || depositTotal > 0 || refundTotal > 0) ? '' : 'none');
     const own = blocks.map(block => {
         const direct = block.querySelector('.direct-units');
         if (direct) {
@@ -915,13 +947,15 @@ function recalc() {
         const afterRaw = block.querySelector('.after-amount').value.trim();
         const after = !correctionOn ? 0 : (afterRaw === '' ? before : Math.round((parseFloat(afterRaw) || 0) * 100));
         const difference = after - before;
-        const debit = proportionCents + difference + Math.round((depositShares[i] || 0) * 100);
+        const refundCents = Math.round((refundShares[i] || 0) * 100);
+        const debit = proportionCents + difference + Math.round((depositShares[i] || 0) * 100) - refundCents;
         block.querySelector('.proportionate').textContent = inr(proportionCents / 100);
         const diffCell = block.querySelector('.difference');
         diffCell.textContent = inr(difference / 100);
         diffCell.classList.toggle('text-danger', difference > 0);
         diffCell.classList.toggle('text-success', difference < 0);
         block.querySelector('.deposit').textContent = inr(depositShares[i] || 0);
+        block.querySelector('.interest').textContent = inr(-refundCents / 100);
         block.querySelector('.debit').textContent = inr(debit / 100);
         sumBefore += before / 100;
         sumAfter += after / 100;
@@ -941,6 +975,8 @@ function recalc() {
     document.getElementById('sumAfter').textContent = inr(sumAfter);
     document.getElementById('sumDifference').textContent = inr(sumAfter - sumBefore);
     document.getElementById('sumDeposit').textContent = inr(depositTotal);
+    document.getElementById('sumInterest').textContent = inr(-refundTotal);
+    document.getElementById('interestAsd').textContent = inr(-refundTotal);
     document.getElementById('sumDebit').textContent = inr(sumDebit);
     document.getElementById('netPayable').textContent = inr(sumDebit);
     const balance = document.getElementById('correctionBalance');
@@ -985,6 +1021,7 @@ if (document.getElementById('worksheet')) recalc();
 .wide .sheet-scroll input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
 .wide .sheet-scroll input { -moz-appearance:textfield; }
 .sheet-table td.debit { background:rgba(37,99,235,.12); }
+.sheet-table td.interest { background:rgba(5,150,105,.10); }
 .broadcaster-block { margin-top:14px; }
 @media print {
     .sidebar, .appbar, .btn, form[method="get"], .adjust-panel, .no-print { display:none !important; }
