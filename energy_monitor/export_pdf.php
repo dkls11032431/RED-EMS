@@ -15,6 +15,12 @@ if ($meterId > 0 && !meter_belongs_to_user($conn, $meterId)) {
     http_response_code(403);
     exit('That meter is outside your account.');
 }
+if ($meterId <= 0) {
+    [$meterClause, $meterParams] = scope_meter_clause($conn, 'meter_id');
+} else {
+    $meterClause = '';
+    $meterParams = [];
+}
 
 $where = [];
 $params = [];
@@ -40,6 +46,13 @@ if (preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $from) && preg_match('/^\d{4}-\
 $sql = 'SELECT parameter_name, value, reading_time FROM meter_readings';
 if ($where !== []) {
     $sql .= ' WHERE ' . implode(' AND ', $where);
+    if ($meterClause !== '') {
+        $sql .= $meterClause;
+        $params = array_merge($params, $meterParams);
+    }
+} elseif ($meterClause !== '') {
+    $sql .= ' WHERE 1=1' . $meterClause;
+    $params = $meterParams;
 }
 $sql .= ' ORDER BY reading_time DESC LIMIT 250';
 $stmt = $conn->prepare($sql);

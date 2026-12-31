@@ -12,6 +12,7 @@ require 'includes/plant_standards.php';
 require 'includes/enterprise.php';
 require 'includes/activity_log.php';
 require __DIR__ . '/../datacollector/decode_frame.php';
+require_all_sites();
 ems_ensure_plant($conn);
 ems_enterprise_ensure($conn);
 if (empty($_SESSION['ems_csrf'])) {

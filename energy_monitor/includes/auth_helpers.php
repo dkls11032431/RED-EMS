@@ -15,6 +15,56 @@ function sees_all_sites()
     return is_admin() || is_supervisor();
 }
 
+function require_all_sites(): void
+{
+    if (!sees_all_sites()) {
+        header('Location: dashboard.php');
+        exit;
+    }
+}
+
+/**
+ * Meter ids a location user may see. Null means every meter.
+ *
+ * @return array<int, int>|null
+ */
+function user_meter_ids(PDO $conn): ?array
+{
+    if (sees_all_sites()) {
+        return null;
+    }
+    $ids = [];
+    try {
+        foreach ($conn->query('SELECT meter_id FROM meter_master') as $row) {
+            $meterId = (int) $row['meter_id'];
+            if (meter_belongs_to_user($conn, $meterId)) {
+                $ids[] = $meterId;
+            }
+        }
+    } catch (Throwable $e) {
+        return [];
+    }
+    return $ids;
+}
+
+/**
+ * SQL fragment that keeps a location user on their own meters.
+ *
+ * @return array{0: string, 1: array<int, int>}
+ */
+function scope_meter_clause(PDO $conn, string $column = 'meter_id'): array
+{
+    $ids = user_meter_ids($conn);
+    if ($ids === null) {
+        return ['', []];
+    }
+    if ($ids === []) {
+        return [' AND 1=0', []];
+    }
+    $placeholders = implode(',', array_fill(0, count($ids), '?'));
+    return [' AND ' . $column . ' IN (' . $placeholders . ')', $ids];
+}
+
 function user_branch()
 {
     return (string) ($_SESSION['branch'] ?? '');

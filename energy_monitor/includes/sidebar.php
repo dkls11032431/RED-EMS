@@ -80,14 +80,18 @@ $userLabel = htmlspecialchars((string) ($_SESSION['user'] ?? ''));
     <div class="nav-label">Monitoring</div>
     <a class="<?= ems_here('dashboard.php') ?>" href="dashboard.php">Energy dashboard</a>
     <a class="<?= ems_here('sla.php') ?>" href="sla.php">SLA monitoring</a>
+    <?php if ($navAll) { ?>
     <a class="<?= ems_here('equipment.php') ?>" href="equipment.php">Equipment</a>
+    <?php } ?>
     <a class="<?= ems_here('transmitters.php') ?>" href="transmitters.php">Transmitter monitoring</a>
     <a class="<?= ems_here('electrical.php') ?>" href="electrical.php">Electrical energy</a>
+    <?php if ($navAll) { ?>
     <a class="<?= ems_here('site_map.php') ?>" href="site_map.php">Supply map</a>
+    <?php } ?>
 
+    <?php if ($navAll) { ?>
     <div class="nav-label">IoT and SNMP</div>
     <a class="<?= ems_here('devices.php') ?>" href="devices.php">IoT devices</a>
-    <?php if ($navAll) { ?>
     <a class="<?= ems_here('snmp_devices.php') ?>" href="snmp_devices.php">SNMP devices</a>
     <a class="<?= ems_here('snmp_logs.php') ?>" href="snmp_logs.php">Polling logs</a>
     <?php } ?>
@@ -102,7 +106,9 @@ $userLabel = htmlspecialchars((string) ($_SESSION['user'] ?? ''));
     <a class="<?= ems_here('bill_analysis.php') ?>" href="bill_analysis.php">Bill comparison</a>
     <a class="sub<?= ems_here('daily_report.php') ?>" href="daily_report.php">Daily report</a>
     <a class="sub<?= ems_here('monthly_report.php') ?>" href="monthly_report.php">Monthly report</a>
+    <?php if ($navAll) { ?>
     <a class="sub<?= ems_here('reports.php') ?>" href="reports.php">Register search</a>
+    <?php } ?>
 
     <div class="nav-label">Alarms</div>
     <a class="<?= ems_here('alarms.php') ?>" href="alarms.php">Active alarms</a>
