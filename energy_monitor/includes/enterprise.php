@@ -306,7 +306,7 @@ function ems_device_poll(PDO $conn, int $deviceId, bool $force = false): array
         foreach ($rows as $row) {
             try {
                 $snmpVersion = $device['snmp_version'] === '1' ? 0 : 1;
-                $value = snmp_v2c_get((string) $device['ip_address'], (int) $device['snmp_port'], $community, (string) $row['oid'], 2.0, $snmpVersion);
+                $value = snmp_v2c_get((string) $device['ip_address'], (int) $device['snmp_port'], $community, (string) $row['oid'], 5.0, $snmpVersion);
                 $insert->execute([$deviceId, $row['parameter_key'], substr($value, 0, 255)]);
                 ems_snmp_threshold($conn, $device, (string) $row['parameter_key'], $value);
                 $stored++;
