@@ -194,7 +194,6 @@ function snmp_v2c_get(string $host, int $port, string $community, string $oid, f
             if (strpos($e->getMessage(), 'timed out') === false) {
                 throw $e;
             }
-            throw new RuntimeException('SNMP timed out after ' . $timeout . 's from ' . $host . ':' . $port . '. The transmitter did not answer. Re-enter the same read community used in the MIB browser, save, and test again. On the XAMPP PC run: php energy_monitor/snmp_probe.php ' . $host . ' COMMUNITY ' . ($version === 0 ? '1' : '2c') . '. If that command works and the page still times out, allow C:\\xampp\\apache\\bin\\httpd.exe through Windows Firewall for UDP.');
         }
     }
     $last = null;
@@ -212,11 +211,21 @@ function snmp_v2c_get(string $host, int $port, string $community, string $oid, f
             }
         }
     }
-    throw new RuntimeException('SNMP timed out after ' . $timeout . 's from ' . $host . ':' . $port . '. The transmitter did not answer. Re-enter the same read community used in the MIB browser, save, and test again. On the XAMPP PC run: php energy_monitor/snmp_probe.php ' . $host . ' COMMUNITY ' . ($version === 0 ? '1' : '2c') . '. If that command works and the page still times out, allow C:\\xampp\\apache\\bin\\httpd.exe through Windows Firewall for UDP.');
+    throw new RuntimeException('SNMP timed out after ' . $timeout . 's from ' . $host . ':' . $port . '. The transmitter did not answer PHP. The read community is case-sensitive and must match the MIB browser exactly. If the MIB browser works on this same PC, allow C:\\xampp\\php\\php.exe and C:\\xampp\\apache\\bin\\httpd.exe through Windows Firewall for UDP.');
+}
+
+function snmp_raw_get(string $host, int $port, string $community, string $oid, float $timeout = 2.0, int $version = 1): string
+{
+    $packet = snmp_build_get($community, $oid, random_int(1, 2147483647), $version);
+    $response = function_exists('socket_create')
+        ? snmp_udp_sockets($host, $port, $packet, $timeout)
+        : snmp_udp_stream($host, $port, $packet, $timeout);
+    return snmp_response_value($response);
 }
 
 function snmp_extension_get(string $host, int $port, string $community, string $oid, float $timeout, bool $v1): string
 {
+    putenv('MIBS=');
     $previous = snmp_get_valueretrieval();
     snmp_set_valueretrieval(SNMP_VALUE_PLAIN);
     $target = $host . ':' . $port;
