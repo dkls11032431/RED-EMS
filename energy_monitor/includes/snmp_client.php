@@ -187,11 +187,22 @@ function snmp_v2c_get(string $host, int $port, string $community, string $oid, f
     if (!preg_match('/^(?:\d+\.)+\d+$/', $oid)) {
         throw new InvalidArgumentException('OID must be numeric.');
     }
-    $packet = snmp_build_get($community, $oid, random_int(1, 2147483647), $version);
-    $response = function_exists('socket_create')
-        ? snmp_udp_sockets($host, $port, $packet, $timeout)
-        : snmp_udp_stream($host, $port, $packet, $timeout);
-    return snmp_response_value($response);
+    $last = null;
+    for ($attempt = 0; $attempt < 2; $attempt++) {
+        $packet = snmp_build_get($community, $oid, random_int(1, 2147483647), $version);
+        try {
+            $response = function_exists('socket_create')
+                ? snmp_udp_sockets($host, $port, $packet, $timeout)
+                : snmp_udp_stream($host, $port, $packet, $timeout);
+            return snmp_response_value($response);
+        } catch (RuntimeException $e) {
+            $last = $e;
+            if (strpos($e->getMessage(), 'timed out') === false) {
+                throw $e;
+            }
+        }
+    }
+    throw new RuntimeException('SNMP timed out after ' . $timeout . 's from ' . $host . ':' . $port . '. The transmitter did not answer. Check that this server can reach it, that the community matches the MIB browser, and that Windows Firewall allows Apache to receive UDP replies.');
 }
 
 function snmp_udp_sockets(string $host, int $port, string $packet, float $timeout): string
@@ -231,12 +242,34 @@ function snmp_udp_stream(string $host, int $port, string $packet, float $timeout
     }
     $seconds = (int) $timeout;
     $micros = (int) (($timeout - $seconds) * 1000000);
+    stream_set_blocking($socket, true);
     stream_set_timeout($socket, $seconds, $micros);
-    fwrite($socket, $packet);
-    $response = fread($socket, 4096);
-    $meta = stream_get_meta_data($socket);
+    $written = fwrite($socket, $packet);
+    if ($written === false || $written < strlen($packet)) {
+        fclose($socket);
+        throw new RuntimeException('UDP send failed.');
+    }
+    $deadline = microtime(true) + $timeout;
+    $response = '';
+    while (microtime(true) < $deadline) {
+        $read = [$socket];
+        $write = null;
+        $except = null;
+        $remain = $deadline - microtime(true);
+        $waitSec = (int) $remain;
+        $waitUsec = (int) (($remain - $waitSec) * 1000000);
+        $ready = @stream_select($read, $write, $except, $waitSec, max(0, $waitUsec));
+        if ($ready === false || $ready === 0) {
+            break;
+        }
+        $chunk = fread($socket, 4096);
+        if (is_string($chunk) && $chunk !== '') {
+            $response = $chunk;
+            break;
+        }
+    }
     fclose($socket);
-    if ($response === false || $response === '' || !empty($meta['timed_out'])) {
+    if ($response === '') {
         throw new RuntimeException('SNMP timed out after ' . $timeout . 's.');
     }
     return $response;
