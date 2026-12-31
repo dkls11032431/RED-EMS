@@ -187,17 +187,22 @@ function snmp_v2c_get(string $host, int $port, string $community, string $oid, f
     if (!preg_match('/^(?:\d+\.)+\d+$/', $oid)) {
         throw new InvalidArgumentException('OID must be numeric.');
     }
-    if (!function_exists('socket_create')) {
-        throw new RuntimeException('The PHP sockets extension is required for SNMP.');
-    }
+    $packet = snmp_build_get($community, $oid, random_int(1, 2147483647), $version);
+    $response = function_exists('socket_create')
+        ? snmp_udp_sockets($host, $port, $packet, $timeout)
+        : snmp_udp_stream($host, $port, $packet, $timeout);
+    return snmp_response_value($response);
+}
+
+function snmp_udp_sockets(string $host, int $port, string $packet, float $timeout): string
+{
     $socket = socket_create(AF_INET, SOCK_DGRAM, SOL_UDP);
     if ($socket === false) {
-        throw new RuntimeException('UDP socket could not be opened.');
+        return snmp_udp_stream($host, $port, $packet, $timeout);
     }
     $usec = (int) ($timeout * 1000000);
     socket_set_option($socket, SOL_SOCKET, SO_RCVTIMEO, ['sec' => (int) $timeout, 'usec' => $usec % 1000000]);
     socket_set_option($socket, SOL_SOCKET, SO_SNDTIMEO, ['sec' => (int) $timeout, 'usec' => $usec % 1000000]);
-    $packet = snmp_build_get($community, $oid, random_int(1, 2147483647), $version);
     $sent = @socket_sendto($socket, $packet, strlen($packet), 0, $host, $port);
     if ($sent === false) {
         $error = socket_strerror(socket_last_error($socket));
@@ -212,5 +217,27 @@ function snmp_v2c_get(string $host, int $port, string $community, string $oid, f
     if ($received === false || $response === '') {
         throw new RuntimeException('SNMP timed out after ' . $timeout . 's.');
     }
-    return snmp_response_value($response);
+    return $response;
+}
+
+function snmp_udp_stream(string $host, int $port, string $packet, float $timeout): string
+{
+    $errno = 0;
+    $err = '';
+    $socket = @stream_socket_client('udp://' . $host . ':' . $port, $errno, $err, $timeout);
+    if (!$socket) {
+        $detail = $err !== '' ? ': ' . $err : '';
+        throw new RuntimeException('UDP could not be opened' . $detail . '. In XAMPP, uncomment extension=sockets in php.ini and restart Apache.');
+    }
+    $seconds = (int) $timeout;
+    $micros = (int) (($timeout - $seconds) * 1000000);
+    stream_set_timeout($socket, $seconds, $micros);
+    fwrite($socket, $packet);
+    $response = fread($socket, 4096);
+    $meta = stream_get_meta_data($socket);
+    fclose($socket);
+    if ($response === false || $response === '' || !empty($meta['timed_out'])) {
+        throw new RuntimeException('SNMP timed out after ' . $timeout . 's.');
+    }
+    return $response;
 }
