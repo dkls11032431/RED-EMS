@@ -11,6 +11,7 @@ require 'includes/auth_helpers.php';
 require 'includes/plant_standards.php';
 require 'includes/activity_log.php';
 require __DIR__ . '/../datacollector/decode_frame.php';
+require_all_sites();
 ems_ensure_plant($conn);
 
 if (empty($_SESSION['ems_csrf'])) {

@@ -17,6 +17,7 @@ if ($meterId > 0 && !meter_belongs_to_user($conn, $meterId)) {
     http_response_code(403);
     exit('That meter is outside your account.');
 }
+[$meterClause, $meterParams] = $meterId > 0 ? ['', []] : scope_meter_clause($conn, 'meter_id');
 if (!preg_match('/^\d{4}$/', (string) $year) || !preg_match('/^\d{1,2}$/', (string) $month)) {
     http_response_code(400);
     exit('Choose a valid year and month.');
@@ -49,14 +50,14 @@ FROM meter_readings
 
 WHERE YEAR(reading_time)=?
 AND MONTH(reading_time)=?
-" . ($meterId > 0 ? 'AND meter_id = ?' : '') . "
+" . ($meterId > 0 ? 'AND meter_id = ?' : $meterClause) . "
 
 GROUP BY DATE(reading_time)
 
 ORDER BY report_date DESC
 ");
 
-$stmt->execute($meterId > 0 ? [$year, $month, $meterId] : [$year, $month]);
+$stmt->execute($meterId > 0 ? [$year, $month, $meterId] : array_merge([$year, $month], $meterParams));
 
 foreach($stmt as $row)
 {

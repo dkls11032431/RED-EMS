@@ -8,6 +8,7 @@ if (!isset($_SESSION['user'])) {
 require 'config/db.php';
 require 'includes/auth_helpers.php';
 require 'includes/plant_standards.php';
+require_all_sites();
 ems_ensure_plant($conn);
 
 if (sees_all_sites() && isset($_POST['save_geo'])) {

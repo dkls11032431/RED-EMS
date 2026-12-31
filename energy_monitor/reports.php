@@ -9,6 +9,8 @@ if(!isset($_SESSION['user']))
 }
 
 require 'config/db.php';
+require 'includes/auth_helpers.php';
+require_all_sites();
 
 $data = [];
 

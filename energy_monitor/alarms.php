@@ -120,7 +120,7 @@ $snmpAlarmRows = $snmpStmt->fetchAll(PDO::FETCH_ASSOC);
 <?php } ?>
 </tbody>
 </table>
-<p><a href="alarm_history.php">Alarm history</a> · <a href="alarm_limits.php">Limits</a> · <a href="site_map.php">Supply map</a></p>
+<p><a href="alarm_history.php">Alarm history</a> · <a href="alarm_limits.php">Limits</a><?php if (sees_all_sites()) { ?> · <a href="site_map.php">Supply map</a><?php } ?></p>
 </div>
 <script>
 function ackAlarm(id) {

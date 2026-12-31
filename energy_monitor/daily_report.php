@@ -8,9 +8,20 @@ if (!isset($_SESSION['user'])) {
 }
 
 require 'config/db.php';
+require 'includes/auth_helpers.php';
+require 'includes/plant_standards.php';
+ems_ensure_plant($conn);
 
 $from = $_GET['from'] ?? date('Y-m-01');
 $to   = $_GET['to'] ?? date('Y-m-d');
+if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $from)) {
+    $from = date('Y-m-01');
+}
+if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $to)) {
+    $to = date('Y-m-d');
+}
+
+[$meterClause, $meterParams] = scope_meter_clause($conn, 'mr.meter_id');
 
 $stmt = $conn->prepare("
 SELECT
@@ -54,6 +65,7 @@ ON mr.meter_id = mm.meter_id
 
 WHERE DATE(mr.reading_time)
 BETWEEN ? AND ?
+$meterClause
 
 GROUP BY
     mm.meter_name,
@@ -64,7 +76,8 @@ ORDER BY
     mm.meter_name
 ");
 
-$stmt->execute([$from, $to]);
+$stmt->execute(array_merge([$from, $to], $meterParams));
+$locationLabel = sees_all_sites() ? 'All locations' : implode(', ', user_branches());
 
 include 'includes/header.php';
 include 'includes/sidebar.php';
@@ -73,7 +86,8 @@ include 'includes/sidebar.php';
 
 <div class="content">
 
-    <h2>📊 Daily Energy Report</h2>
+    <h2>Daily Energy Report</h2>
+    <p class="text-muted"><?= htmlspecialchars($locationLabel !== '' ? $locationLabel : 'No location is assigned to this account.') ?></p>
 
     <form method="get" class="row mb-3">
 
@@ -134,7 +148,7 @@ include 'includes/sidebar.php';
 
 <tr>
 
-    <td><?= $row['meter_name'];?></td>
+    <td><?= htmlspecialchars((string) $row['meter_name']); ?></td>
 
     <td><?= $row['report_date']; ?></td>
 
