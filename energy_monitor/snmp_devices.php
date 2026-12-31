@@ -162,7 +162,7 @@ include 'includes/sidebar.php';
 ?>
 <div class="content">
 <h1 class="page-title">SNMP devices</h1>
-<p class="page-lead">Credentials are encrypted and are not shown again. Polling is limited to plant networks and one poll per device at a time. A reading appears only after the agent returns it.</p>
+<p class="page-lead">Credentials are encrypted and are not shown again. Polling is limited to plant networks and one poll per device at a time. A reading appears only after the agent returns it. For SNMPv1, save the same read community used in the MIB browser before Test. A timeout means this PC did not receive the reply.</p>
 <?php if ($notice !== '') { ?><div class="alert alert-success"><?= htmlspecialchars($notice) ?></div><?php } ?>
 <?php if ($error !== '') { ?><div class="alert alert-danger"><?= htmlspecialchars($error) ?></div><?php } ?>
 
