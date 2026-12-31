@@ -187,6 +187,16 @@ function snmp_v2c_get(string $host, int $port, string $community, string $oid, f
     if (!preg_match('/^(?:\d+\.)+\d+$/', $oid)) {
         throw new InvalidArgumentException('OID must be numeric.');
     }
+    if (($version !== 0 && function_exists('snmp2_get')) || ($version === 0 && function_exists('snmpget'))) {
+        try {
+            return snmp_extension_get($host, $port, $community, $oid, $timeout, $version === 0);
+        } catch (RuntimeException $e) {
+            if (strpos($e->getMessage(), 'timed out') === false) {
+                throw $e;
+            }
+            throw new RuntimeException('SNMP timed out after ' . $timeout . 's from ' . $host . ':' . $port . '. The transmitter did not answer. Re-enter the same read community used in the MIB browser, save, and test again. On the XAMPP PC run: php energy_monitor/snmp_probe.php ' . $host . ' COMMUNITY ' . ($version === 0 ? '1' : '2c') . '. If that command works and the page still times out, allow C:\\xampp\\apache\\bin\\httpd.exe through Windows Firewall for UDP.');
+        }
+    }
     $last = null;
     for ($attempt = 0; $attempt < 2; $attempt++) {
         $packet = snmp_build_get($community, $oid, random_int(1, 2147483647), $version);
@@ -202,7 +212,23 @@ function snmp_v2c_get(string $host, int $port, string $community, string $oid, f
             }
         }
     }
-    throw new RuntimeException('SNMP timed out after ' . $timeout . 's from ' . $host . ':' . $port . '. The transmitter did not answer. Check that this server can reach it, that the community matches the MIB browser, and that Windows Firewall allows Apache to receive UDP replies.');
+    throw new RuntimeException('SNMP timed out after ' . $timeout . 's from ' . $host . ':' . $port . '. The transmitter did not answer. Re-enter the same read community used in the MIB browser, save, and test again. On the XAMPP PC run: php energy_monitor/snmp_probe.php ' . $host . ' COMMUNITY ' . ($version === 0 ? '1' : '2c') . '. If that command works and the page still times out, allow C:\\xampp\\apache\\bin\\httpd.exe through Windows Firewall for UDP.');
+}
+
+function snmp_extension_get(string $host, int $port, string $community, string $oid, float $timeout, bool $v1): string
+{
+    $previous = snmp_get_valueretrieval();
+    snmp_set_valueretrieval(SNMP_VALUE_PLAIN);
+    $target = $host . ':' . $port;
+    $microseconds = (int) max(1, $timeout * 1000000);
+    $value = $v1
+        ? @snmpget($target, $community, $oid, $microseconds, 1)
+        : @snmp2_get($target, $community, $oid, $microseconds, 1);
+    snmp_set_valueretrieval($previous);
+    if ($value === false) {
+        throw new RuntimeException('SNMP timed out after ' . $timeout . 's.');
+    }
+    return (string) $value;
 }
 
 function snmp_udp_sockets(string $host, int $port, string $packet, float $timeout): string
